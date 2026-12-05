@@ -18,6 +18,7 @@ from agent_runtime.domain.turn.answer import Answer
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 from agent_runtime.domain.workflow.step import Step
+from tests.support.a2a import SlowToStopUseCase
 
 REQUEST = AgentRequest(message="hi", model_name="m", request_id="r1")
 
@@ -158,6 +159,24 @@ async def test_cancelling_the_stream_cancels_the_use_case(logger) -> None:
     with pytest.raises(asyncio.CancelledError):
         await consumer
     assert use_case.cancelled.is_set()
+
+
+async def test_a_stream_torn_down_again_and_again_lets_the_turn_finish_stopping(logger) -> None:
+    use_case = SlowToStopUseCase()
+    controller = StreamAgentController(
+        use_case, QueueTurnEventStream, logger, max_concurrent_streams=1
+    )
+    consumer = asyncio.create_task(_drain(await controller.execute(REQUEST)))
+    await use_case.started.wait()
+
+    while not consumer.done():
+        consumer.cancel()
+        await asyncio.sleep(0)
+
+    assert controller._admission.locked()
+    await asyncio.wait_for(use_case.cleaned_up.wait(), timeout=1)
+    assert not use_case.interrupted
+    await asyncio.wait_for(controller._admission.acquire(), timeout=1)
 
 
 async def test_an_unexpected_error_yields_an_error_frame_then_reraises(logger) -> None:

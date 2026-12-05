@@ -1,16 +1,9 @@
-from typing import Any
+from typing import Any, Never
 
 from opentelemetry import metrics
 
 
 class ProviderMeters(metrics.MeterProvider):
-    """Gives OpenTelemetry's global meter provider the meters of our telemetry provider.
-
-    pycraftcore registers its tracer provider globally but not its meters, so instrumentation
-    that records into the global provider (the FastAPI requests in flight, the delegations)
-    would otherwise record into nothing.
-    """
-
     def __init__(self, provider: Any) -> None:
         self._provider = provider
 
@@ -20,6 +13,7 @@ class ProviderMeters(metrics.MeterProvider):
         version: str | None = None,
         schema_url: str | None = None,
         attributes: Any = None,
+        **_kwargs: Never,
     ) -> metrics.Meter:
         return self._provider.meter(name)
 

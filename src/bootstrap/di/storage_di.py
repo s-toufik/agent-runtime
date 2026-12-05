@@ -23,6 +23,8 @@ from pycraftcore.repository.port import AsyncRepositoryFactory
 from pymongo import MongoClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from bootstrap.di.storage_unavailable_exception import StorageUnavailableException
+
 CONVERSATION_MONGODB: str = "conversation_mongodb"
 CONVERSATION_SQLITE: str = "conversation_sqlite"
 A2A_TASKS_POSTGRESQL: str = "a2a_tasks_postgresql"
@@ -49,38 +51,46 @@ class StorageDI:
         logger: Logger,
         register: Register,
         agent: str,
+        *,
+        fallback: bool,
     ) -> None:
         self._configuration = configuration
         self._logger = logger
         self._register = register
         self._agent = agent.replace("-", "_")
+        self._fallback = fallback
 
     async def checkpointer(self) -> Checkpointer:
-        mongo_saver: MongoDBSaver | None = await self._mongodb_checkpointer()
-        if mongo_saver is not None:
-            self._logger.info("Using MongoDB checkpointer with TTL")
-            return mongo_saver
-
-        self._logger.info("Using Sqlite checkpointer with no TTL")
-        return AsyncSqliteSaver(await self._sqlite_connection(CONVERSATION_SQLITE))
+        try:
+            mongo_saver: MongoDBSaver = await self._mongodb_checkpointer()
+        except StorageUnavailableException as unavailable:
+            self._fall_back(unavailable)
+            self._logger.info("Using Sqlite checkpointer with no TTL")
+            return AsyncSqliteSaver(await self._sqlite_connection(CONVERSATION_SQLITE))
+        self._logger.info("Using MongoDB checkpointer with TTL")
+        return mongo_saver
 
     async def a2a_tasks(self) -> A2aTaskStorage:
         postgresql = self._operation(A2A_TASKS_POSTGRESQL)
-        engine: AsyncEngine | None = await self._postgres_engine(postgresql)
-        if engine is not None:
-            self._logger.info("Storing A2A tasks in PostgreSQL")
-            return A2aTaskStorage(engine, postgresql)
+        try:
+            engine: AsyncEngine = await self._postgres_engine(postgresql)
+        except StorageUnavailableException as unavailable:
+            self._fall_back(unavailable)
+            self._logger.info("Storing A2A tasks in SQLite")
+            sqlite = self._operation(A2A_TASKS_SQLITE)
+            builder = SqliteEngineBuilder(SqliteSettingsMapper(sqlite)())
+            return A2aTaskStorage(await self._engine(SqlAlchemyRepositoryFactory(builder)), sqlite)
+        self._logger.info("Storing A2A tasks in PostgreSQL")
+        return A2aTaskStorage(engine, postgresql)
 
-        self._logger.info("Storing A2A tasks in SQLite")
-        sqlite = self._operation(A2A_TASKS_SQLITE)
-        builder = SqliteEngineBuilder(SqliteSettingsMapper(sqlite)())
-        return A2aTaskStorage(await self._engine(SqlAlchemyRepositoryFactory(builder)), sqlite)
+    def _fall_back(self, unavailable: StorageUnavailableException) -> None:
+        if not self._fallback:
+            raise unavailable
+        self._logger.warning(f"{unavailable}: falling back to SQLite")
 
-    async def _mongodb_checkpointer(self) -> MongoDBSaver | None:
+    async def _mongodb_checkpointer(self) -> MongoDBSaver:
         operation = self._operation(CONVERSATION_MONGODB)
-        client: MongoClient | None = await self._mongo_client(operation)
-        if client is None:
-            return None
+        client: MongoClient = await self._mongo_client(operation)
         checkpoints, writes = operation.collection(CHECKPOINTS), operation.collection(WRITES)
         if operation.ttl is not None:
             ttl_index = MongoTtlIndex(CHECKPOINT_TTL_FIELD, operation.ttl)
@@ -95,34 +105,35 @@ class StorageDI:
             ttl=operation.ttl,
         )
 
-    async def _mongo_client(self, operation: DatabaseOperation) -> MongoClient | None:
+    async def _mongo_client(self, operation: DatabaseOperation) -> MongoClient:
         factory = MongoRepositoryFactory(MongoSettingsMapper(operation)())
         self._register(factory)
         try:
             await factory.ping()
             return await factory.connection()
         except Exception as exception:
-            self._logger.warning(f"MongoDB '{operation.name}' unavailable: {exception}")
             await factory.disconnect()
-            return None
+            raise StorageUnavailableException(
+                f"MongoDB '{operation.name}' unavailable: {exception}"
+            ) from exception
 
     async def _sqlite_connection(self, name: str) -> aiosqlite.Connection:
         factory = SqliteRepositoryFactory(SqliteSettingsMapper(self._operation(name))())
         self._register(factory)
         return await factory.connection()
 
-    async def _postgres_engine(self, operation: DatabaseOperation) -> AsyncEngine | None:
+    async def _postgres_engine(self, operation: DatabaseOperation) -> AsyncEngine:
         if not operation.connector.host.strip():
-            self._logger.info(f"PostgreSQL '{operation.name}' has no host: not used")
-            return None
+            raise StorageUnavailableException(f"PostgreSQL '{operation.name}' has no host")
         settings = PostgresSettingsMapper(operation)()
         factory = SqlAlchemyRepositoryFactory(PostgresEngineBuilder(settings))
         try:
             await factory.ping()
         except Exception as exception:
-            self._logger.warning(f"PostgreSQL '{operation.name}' unavailable: {exception}")
             await factory.disconnect()
-            return None
+            raise StorageUnavailableException(
+                f"PostgreSQL '{operation.name}' unavailable: {exception}"
+            ) from exception
         return await self._engine(factory)
 
     async def _engine(self, factory: SqlAlchemyRepositoryFactory) -> AsyncEngine:

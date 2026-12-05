@@ -4,8 +4,9 @@ from contextlib import suppress
 from functools import cached_property
 from typing import Any
 
+from a2a.server.cluster.event_stream import TaskEventStream
+from a2a.server.cluster.task_store import VersionedTaskStore
 from a2a.server.request_handlers import RequestHandler
-from a2a.server.tasks import TaskStore
 from a2a.types.a2a_pb2 import AgentCard
 from pycraftcore.application_configuration import ApplicationConfiguration
 from pycraftcore.application_configuration.model import AsgiServer
@@ -43,7 +44,8 @@ class AgentContainer(AgentDI):
     _ready: bool = False
     _stream_agent_controller: StreamAgentController | None = None
     _run_a2a_task: RunA2aTaskPort | None = None
-    _a2a_task_store: TaskStore | None = None
+    _a2a_task_store: VersionedTaskStore | None = None
+    _a2a_event_stream: TaskEventStream | None = None
 
     @property
     def logging(self) -> Logger:
@@ -70,8 +72,12 @@ class AgentContainer(AgentDI):
         return _booted(self._run_a2a_task)
 
     @property
-    def a2a_task_store(self) -> TaskStore:
+    def a2a_task_store(self) -> VersionedTaskStore:
         return _booted(self._a2a_task_store)
+
+    @property
+    def a2a_event_stream(self) -> TaskEventStream:
+        return _booted(self._a2a_event_stream)
 
     @property
     def a2a_agent_card(self) -> AgentCard:
@@ -117,6 +123,7 @@ class AgentContainer(AgentDI):
             self._logging,
             run_task=lambda: self.run_a2a_task,
             task_store=lambda: self.a2a_task_store,
+            event_stream=lambda: self.a2a_event_stream,
         )
 
     @cached_property
@@ -136,11 +143,11 @@ class AgentContainer(AgentDI):
         )
         self._run_a2a_task = RunA2aTask(handle_message, QueueTurnEventStream, self.list_models)
         tasks = await self._storage.a2a_tasks()
-        store = await self._a2a.task_store(tasks)
-        self._a2a_task_store = store
+        self._a2a_task_store = await self._a2a.task_store(tasks)
+        self._a2a_event_stream = await self._a2a.event_stream(tasks)
         if not self._background:
             self._start("mcp-tool-refresher", self._tools.refresher.run())
-            retention = self._a2a.retention(store, tasks)
+            retention = self._a2a.retention(tasks)
             if retention is not None:
                 self._start("a2a-task-retention", retention.run())
         self._ready = True

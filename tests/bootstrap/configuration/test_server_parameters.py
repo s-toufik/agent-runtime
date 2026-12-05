@@ -15,9 +15,20 @@ def server(**parameters: str) -> AsgiServer:
 
 
 def test_the_parameters_read_from_the_environment_are_typed() -> None:
-    parameters = ServerParameters.of(server(max_concurrent_streams="12", answer_delivery="whole"))
+    parameters = ServerParameters.of(
+        server(max_concurrent_streams="12", answer_delivery="whole", storage_fallback="False")
+    )
 
-    assert parameters == ServerParameters(12, AnswerDelivery.WHOLE)
+    assert parameters == ServerParameters(12, AnswerDelivery.WHOLE, storage_fallback=False)
+
+
+def test_a_storage_fallback_other_than_true_or_false_is_refused() -> None:
+    with pytest.raises(ValueError, match="'sometimes'"):
+        ServerParameters.of(
+            server(
+                max_concurrent_streams="12", answer_delivery="whole", storage_fallback="sometimes"
+            )
+        )
 
 
 def test_an_unknown_answer_delivery_is_refused() -> None:

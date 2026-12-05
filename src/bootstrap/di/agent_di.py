@@ -45,7 +45,11 @@ class AgentDI(BaseDI):
     @cached_property
     def _storage(self) -> StorageDI:
         return StorageDI(
-            self._configuration, self._logging, self._register_repository, self._agent.name
+            self._configuration,
+            self._logging,
+            self._register_repository,
+            self._agent.name,
+            fallback=self._server_parameters.storage_fallback,
         )
 
     @cached_property
