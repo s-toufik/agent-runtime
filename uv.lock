@@ -34,7 +34,7 @@ fastapi = [
 
 [[package]]
 name = "agent-runtime"
-version = "2.4.4"
+version = "2.4.5"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["fastapi"] },

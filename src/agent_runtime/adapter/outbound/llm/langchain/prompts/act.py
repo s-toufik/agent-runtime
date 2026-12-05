@@ -43,7 +43,7 @@ Example:
 ```text
               ┌─ SQL ──────► PostgreSQL
   Your app ───┼─ events ───► Kafka
-              └─ OTLP ─────► OTel Collector ──► Grafana
+              └─ OTLP ─────► Alloy ──► Grafana
 ```"""
 
 _EXECUTE = """\
