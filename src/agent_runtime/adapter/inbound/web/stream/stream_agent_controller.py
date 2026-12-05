@@ -1,6 +1,5 @@
 import asyncio
 import traceback
-from asyncio import Task
 from collections.abc import AsyncGenerator, Callable
 
 from pycraftcore.context.request_id_context import request_id_context
@@ -13,6 +12,7 @@ from agent_runtime.adapter.inbound.exception.server_at_capacity_exception import
 from agent_runtime.adapter.inbound.web.stream.sse_presenter import SsePresenter
 from agent_runtime.application.port.inbound.handle_message_port import HandleMessagePort
 from agent_runtime.application.port.outbound.turn_event_stream import TurnEventStream
+from agent_runtime.application.turn.running_turn import RunningTurn
 from agent_runtime.domain.request.agent_request import AgentRequest
 
 
@@ -46,18 +46,19 @@ class StreamAgentController:
         try:
             self._logger.info("stream request accepted")
             events: TurnEventStream = self._stream_events()
-            use_case_task: Task[None] = asyncio.create_task(self._use_case.handle(request, events))
+            turn = RunningTurn.start(self._use_case, request, events)
         except Exception:
             self._admission.release()
             raise
 
-        return with_heartbeat(self._frames(request, events, use_case_task), self._heartbeat_seconds)
+        turn.when_ended(self._admission.release)
+        return with_heartbeat(self._frames(request, events, turn), self._heartbeat_seconds)
 
     async def _frames(
         self,
         request: AgentRequest,
         events: TurnEventStream,
-        use_case_task: Task[None],
+        turn: RunningTurn,
     ) -> AsyncGenerator[bytes]:
         try:
             async for event in events:
@@ -74,15 +75,4 @@ class StreamAgentController:
             yield self._presenter.error(trace)
             raise
         finally:
-            await self._cancel(use_case_task)
-            self._admission.release()
-
-    @staticmethod
-    async def _cancel(task: Task[None]) -> None:
-        if task.done():
-            return
-        task.cancel()
-        try:
-            await task
-        except BaseException:
-            pass
+            await turn.stop()

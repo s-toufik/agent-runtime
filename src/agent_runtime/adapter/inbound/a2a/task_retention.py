@@ -1,9 +1,9 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-from a2a.server.models import TaskModel
+from a2a.server.models import TaskEventModel, TaskModel, TaskVersionModel
 from pycraftcore.logger.port import Logger
-from sqlalchemy import delete
+from sqlalchemy import Select, delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 PURGE_INTERVAL: timedelta = timedelta(hours=1)
@@ -26,7 +26,14 @@ class TaskRetention:
 
     async def purge(self) -> int:
         cutoff: datetime = datetime.now(UTC).replace(tzinfo=None) - self._ttl
+        purged: Select = select(self._task_model.id).where(self._task_model.last_updated < cutoff)
         async with self._engine.begin() as connection:
+            await connection.execute(
+                delete(TaskEventModel).where(TaskEventModel.task_id.in_(purged))
+            )
+            await connection.execute(
+                delete(TaskVersionModel).where(TaskVersionModel.task_id.in_(purged))
+            )
             result = await connection.execute(
                 delete(self._task_model).where(self._task_model.last_updated < cutoff)
             )

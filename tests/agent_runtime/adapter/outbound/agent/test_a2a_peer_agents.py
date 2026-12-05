@@ -5,32 +5,30 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 import uvicorn
-from pycraftcore.application_configuration.enum import ConnectorType
+from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.events import EventQueue
 from pycraftcore.application_configuration.model import A2aConnector
-from pycraftcore.authentication.model.no_auth import NoAuth
 
-from agent_runtime.adapter.inbound.a2a.a2a_agent_executor import A2aAgentExecutor
 from agent_runtime.adapter.outbound.agent.a2a.a2a_peer_agents import A2aPeerAgents, peer_context
-from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTurnEventStream
-from agent_runtime.application.use_case.run_a2a_task import RunA2aTask
 from agent_runtime.domain.agent.peer_reply import PeerOutcome, PeerRequest
-from tests.bootstrap.application.fastapi.support import a2a_handler, fastapi_api
-from tests.support.a2a import ANSWERED, PLANNED, Models, ScriptedUseCase
+from agent_runtime.domain.event.progress import Progress
+from agent_runtime.domain.event.turn_event import TurnEvent
+from agent_runtime.domain.tool.tool_call import ToolCall
+from tests.bootstrap.application.fastapi.support import (
+    a2a_connector,
+    a2a_executor,
+    a2a_handler,
+    fastapi_api,
+    peer_app,
+)
+from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, Models, ScriptedUseCase
 
 CONVERSATION = "0f6c2a8e-3b1d-4c55-9a77-2e4b8d1f6a90"
 A2A_ID_SIZE = 36
-
-
-def _peer_app(logger, handle_message):
-    run_task = RunA2aTask(handle_message, QueueTurnEventStream, Models())
-    executor = A2aAgentExecutor(lambda: run_task, logger)
-    return fastapi_api(logger, lambda: None, Models, a2a=a2a_handler(executor))
-
-
-def _connector(url: str = "http://chat") -> A2aConnector:
-    return A2aConnector(
-        name="agent_chat", type=ConnectorType.a2a, auth=NoAuth(), base_url=url, timeout=5
-    )
+WRITING = TurnEvent.progressed(
+    Progress.tool_started(ToolCall("c1", "write_file", {"path": "hello.py"}))
+)
+HELLO = PeerRequest("coding", "hello world", CONVERSATION, "m")
 
 
 def _peers(logger, app) -> A2aPeerAgents:
@@ -39,11 +37,11 @@ def _peers(logger, app) -> A2aPeerAgents:
             transport=httpx.ASGITransport(app=app), base_url=connector.base_url
         )
 
-    return A2aPeerAgents({"chat": _connector()}, logger, http_client=client)
+    return A2aPeerAgents({"chat": a2a_connector()}, logger, http_client=client)
 
 
 async def test_a_peer_is_described_from_its_card(logger) -> None:
-    peers = _peers(logger, _peer_app(logger, ScriptedUseCase()))
+    peers = _peers(logger, peer_app(logger, ScriptedUseCase()))
 
     peer = await peers.describe("chat")
 
@@ -57,7 +55,7 @@ async def test_a_peer_answers_auto_approved_with_the_model_in_its_own_part_of_th
     logger,
 ) -> None:
     handle_message = ScriptedUseCase(ANSWERED)
-    peers = _peers(logger, _peer_app(logger, handle_message))
+    peers = _peers(logger, peer_app(logger, handle_message))
 
     reply = await peers.ask(PeerRequest("chat", "meaning?", CONVERSATION, "m"))
 
@@ -82,7 +80,7 @@ def test_each_peer_has_its_own_part_of_the_conversation_within_the_a2a_id_size()
 
 
 async def test_a_peer_that_waits_for_input_says_what_it_waits_for(logger) -> None:
-    peers = _peers(logger, _peer_app(logger, ScriptedUseCase(PLANNED)))
+    peers = _peers(logger, peer_app(logger, ScriptedUseCase(PLANNED)))
 
     reply = await peers.ask(PeerRequest("chat", "do it", CONVERSATION, "m"))
 
@@ -98,7 +96,7 @@ async def test_a_peer_that_cannot_be_reached_is_reported_not_raised(logger) -> N
 
         return httpx.AsyncClient(transport=httpx.MockTransport(fail))
 
-    peers = A2aPeerAgents({"chat": _connector()}, logger, http_client=refused)
+    peers = A2aPeerAgents({"chat": a2a_connector()}, logger, http_client=refused)
 
     reply = await peers.ask(PeerRequest("chat", "hello", CONVERSATION, "m"))
 
@@ -108,15 +106,14 @@ async def test_a_peer_that_cannot_be_reached_is_reported_not_raised(logger) -> N
 
 
 def test_an_agent_without_a_url_is_not_offered(logger) -> None:
-    peers = A2aPeerAgents({"chat": _connector(""), "travel": _connector("http://travel")}, logger)
+    peers = A2aPeerAgents(
+        {"chat": a2a_connector(""), "travel": a2a_connector("http://travel")}, logger
+    )
 
     assert peers.names == ("travel",)
 
 
 async def test_what_a_peer_does_arrives_while_it_works_and_its_answer_at_the_end(logger) -> None:
-    from agent_runtime.domain.event.progress import Progress
-    from agent_runtime.domain.event.turn_event import TurnEvent
-    from agent_runtime.domain.tool.tool_call import ToolCall
     from agent_runtime.domain.tool.tool_result import ToolResult
     from agent_runtime.domain.turn.plan import Plan, PlannedStep
     from agent_runtime.domain.turn.plan_progress import PlanProgress
@@ -130,7 +127,7 @@ async def test_what_a_peer_does_arrives_while_it_works_and_its_answer_at_the_end
         Progress.plan(PlanProgress(plan, done=1)),
     ]
     script = [TurnEvent.progressed(progress) for progress in working] + [finished("caddy is fine")]
-    peers = _peers(logger, _peer_app(logger, ScriptedUseCase(script)))
+    peers = _peers(logger, peer_app(logger, ScriptedUseCase(script)))
     heard: list[Progress] = []
 
     async def listen(progress: Progress) -> None:
@@ -141,22 +138,6 @@ async def test_what_a_peer_does_arrives_while_it_works_and_its_answer_at_the_end
     assert heard == working
     assert (reply.outcome, reply.text) == (PeerOutcome.ANSWERED, "caddy is fine")
     await peers.close()
-
-
-class _WorksThenHangs:
-    def __init__(self, progress) -> None:
-        self._progress = progress
-        self.cancelled = asyncio.Event()
-
-    async def handle(self, request, events) -> None:
-        from agent_runtime.domain.event.turn_event import TurnEvent
-
-        await events.publish(TurnEvent.progressed(self._progress))
-        try:
-            await asyncio.sleep(30)
-        except asyncio.CancelledError:
-            self.cancelled.set()
-            raise
 
 
 @asynccontextmanager
@@ -173,23 +154,70 @@ async def _served(app) -> AsyncIterator[str]:
         await serving
 
 
+async def _heard_working(peers: A2aPeerAgents) -> asyncio.Task:
+    heard = asyncio.Event()
+
+    async def listen(progress: Progress) -> None:
+        heard.set()
+
+    asking = asyncio.create_task(peers.ask(HELLO, listen))
+    await asyncio.wait_for(heard.wait(), 5)
+    return asking
+
+
 async def test_a_peer_stops_its_task_when_the_one_asking_stops_waiting(logger) -> None:
-    from agent_runtime.domain.event.progress import Progress
-    from agent_runtime.domain.tool.tool_call import ToolCall
+    peer = HangingUseCase(WRITING)
+    async with _served(peer_app(logger, peer)) as url:
+        peers = A2aPeerAgents({"coding": a2a_connector(url)}, logger)
+        asking = await _heard_working(peers)
 
-    working = Progress.tool_started(ToolCall("c1", "write_file", {"path": "hello.py"}))
-    peer = _WorksThenHangs(working)
-    async with _served(_peer_app(logger, peer)) as url:
-        peers = A2aPeerAgents({"coding": _connector(url)}, logger)
-        heard = asyncio.Event()
+        asking.cancel()
 
-        async def listen(progress: Progress) -> None:
-            heard.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asking
+        assert peer.cancelled.is_set()
+        await peers.close()
 
-        asking = asyncio.create_task(
-            peers.ask(PeerRequest("coding", "hello world", CONVERSATION, "m"), listen)
-        )
-        await asyncio.wait_for(heard.wait(), 5)
+
+async def test_a_peer_stops_its_task_even_when_the_one_asking_is_cancelled_again_and_again(
+    logger,
+) -> None:
+    peer = HangingUseCase(WRITING)
+    async with _served(peer_app(logger, peer)) as url:
+        peers = A2aPeerAgents({"coding": a2a_connector(url)}, logger)
+        asking = await _heard_working(peers)
+
+        while not asking.done():
+            asking.cancel()
+            await asyncio.sleep(0)
+
+        await asyncio.wait_for(peer.cancelled.wait(), 5)
+        await peers.close()
+    assert any("cancelled task" in message for message in logger.messages("info"))
+
+
+class _SlowToAnswer(AgentExecutor):
+    def __init__(self, executor: AgentExecutor) -> None:
+        self._executor = executor
+        self.reached = asyncio.Event()
+
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        self.reached.set()
+        await asyncio.sleep(0.2)
+        await self._executor.execute(context, event_queue)
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        await self._executor.cancel(context, event_queue)
+
+
+async def test_a_peer_left_before_it_names_its_task_still_stops_that_task(logger) -> None:
+    peer = HangingUseCase(WRITING)
+    slow = _SlowToAnswer(a2a_executor(logger, peer))
+    async with _served(fastapi_api(logger, lambda: None, Models, a2a=a2a_handler(slow))) as url:
+        peers = A2aPeerAgents({"coding": a2a_connector(url)}, logger)
+        asking = asyncio.create_task(peers.ask(HELLO))
+        await asyncio.wait_for(slow.reached.wait(), 5)
+
         asking.cancel()
 
         with pytest.raises(asyncio.CancelledError):

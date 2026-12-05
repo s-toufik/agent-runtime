@@ -36,19 +36,46 @@ class ScriptedUseCase:
 
 
 class HangingUseCase:
-    def __init__(self) -> None:
+    def __init__(self, *working: TurnEvent) -> None:
+        self._working = working
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
         self.requests: list[AgentRequest] = []
 
     async def handle(self, request: AgentRequest, events) -> None:
         self.requests.append(request)
+        for event in self._working:
+            await events.publish(event)
         self.started.set()
         try:
             await asyncio.sleep(30)
         except asyncio.CancelledError:
             self.cancelled.set()
             raise
+
+
+class SlowToStopUseCase:
+    def __init__(self, cleanup_seconds: float = 0.05) -> None:
+        self._cleanup_seconds = cleanup_seconds
+        self.started = asyncio.Event()
+        self.cleaned_up = asyncio.Event()
+        self.interrupted = False
+
+    async def handle(self, request: AgentRequest, events) -> None:
+        self.started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            await self._clean_up()
+            raise
+
+    async def _clean_up(self) -> None:
+        try:
+            await asyncio.sleep(self._cleanup_seconds)
+        except asyncio.CancelledError:
+            self.interrupted = True
+            raise
+        self.cleaned_up.set()
 
 
 class Models:

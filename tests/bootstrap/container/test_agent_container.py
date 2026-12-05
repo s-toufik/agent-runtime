@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 import uvicorn
-from a2a.server.tasks.database_task_store import DatabaseTaskStore
+from a2a.server.cluster.event_stream import TaskEventStream
+from a2a.server.cluster.task_store import VersionedTaskStore
 from pycraftcore.application_configuration.enum import ConnectorType
 from pycraftcore.application_configuration.model import McpConnector
 from pycraftcore.authentication.model.no_auth import NoAuth
@@ -133,7 +134,8 @@ async def test_boot_builds_the_stream_controller_and_becomes_ready(
 
     assert container.is_ready is True
     assert isinstance(container.stream_agent_controller, StreamAgentController)
-    assert isinstance(container.a2a_task_store, DatabaseTaskStore)
+    assert isinstance(container.a2a_task_store, VersionedTaskStore)
+    assert isinstance(container.a2a_event_stream, TaskEventStream)
     assert (await container.list_models.handle()).models
     assert {task.get_name() for task in container._background} == {
         "mcp-tool-refresher",

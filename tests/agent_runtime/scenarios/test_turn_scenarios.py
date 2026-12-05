@@ -5,17 +5,6 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, StateGraph
 
-from agent_runtime.adapter.outbound.langgraph.graph.agent_graph_builder import (
-    AgentGraphBuilder,
-)
-from agent_runtime.adapter.outbound.langgraph.graph.policy_router import PolicyRouter
-from agent_runtime.adapter.outbound.langgraph.langgraph_event_publisher import (
-    LangGraphEventPublisher,
-)
-from agent_runtime.adapter.outbound.langgraph.langgraph_workflow_runner import (
-    LangGraphWorkflowRunner,
-)
-from agent_runtime.adapter.outbound.langgraph.node.agent_nodes import agent_nodes
 from agent_runtime.adapter.outbound.langgraph.state.turn_state_codec import TurnStateCodec
 from agent_runtime.application.agent.peer_directory import PeerDirectory
 from agent_runtime.application.step.act_step import ActStep
@@ -25,7 +14,6 @@ from agent_runtime.application.step.finish_step import FinishStep
 from agent_runtime.application.step.plan_step import PlanStep
 from agent_runtime.application.step.review_step import ReviewStep
 from agent_runtime.application.step.run_tools_step import RunToolsStep
-from agent_runtime.application.step.step_handler import StepHandler
 from agent_runtime.application.step.summarize_step import SummarizeStep
 from agent_runtime.application.step.understand_step import UnderstandStep
 from agent_runtime.domain.conversation.conversation import Conversation
@@ -57,6 +45,7 @@ from tests.agent_runtime.application.fakes import (
     InMemoryWorkflowRunner,
 )
 from tests.agent_runtime.domain.builders import accept, retry
+from tests.support.workflow import langgraph_runner
 
 CONVERSATION = "c1"
 ECHO_HI = (PlannedStep("echo hi", "echo"),)
@@ -93,7 +82,7 @@ class Agent:
         self.runner = (
             InMemoryWorkflowRunner(steps, policy)
             if runner_kind == "memory"
-            else _langgraph(steps, logger, InMemorySaver())
+            else langgraph_runner(steps, logger, InMemorySaver())
         )
         self.events: list[TurnEvent] = []
 
@@ -126,14 +115,6 @@ class Agent:
 
 
 RUNNERS = pytest.mark.parametrize("runner_kind", ["memory", "langgraph"])
-
-
-def _langgraph(steps: list[StepHandler], logger, checkpointer) -> LangGraphWorkflowRunner:
-    codec, policy = TurnStateCodec(), TurnPolicy()
-    builder = AgentGraphBuilder(
-        agent_nodes(steps, codec, LangGraphEventPublisher()), policy, PolicyRouter(policy, codec)
-    )
-    return LangGraphWorkflowRunner(builder.build(checkpointer), logger)
 
 
 def _understood(intent: Intent, query: str = "the query", **fields) -> Understanding:
@@ -312,7 +293,7 @@ async def test_a_thread_stored_in_an_older_format_starts_a_new_conversation(logg
     config = {"configurable": {"thread_id": CONVERSATION}}
     await old.compile(checkpointer=saver).ainvoke({"state": {}}, config)
     agent = Agent("langgraph", logger, [_understood(Intent.DIRECT, "hello")], drafts=[Draft("hi")])
-    agent.runner = _langgraph(agent.steps, logger, saver)
+    agent.runner = langgraph_runner(agent.steps, logger, saver)
 
     answer = await agent.say("hello")
 
