@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-runtime"
-version = "2.4.6"
+version = "2.4.7"
 authors = [
     { name = "Toufik Saouchi", email = "toufik.saouchi@gmail.com" },
 ]
@@ -32,7 +32,7 @@ dependencies = [
     "a2a-sdk[fastapi]>=1.3,<2",
     "httpx",
     "aiosqlite",
-    "pycraftcore[application_configuration,authentication,circuit_breaker,http,logger,mcp_sdk,repository,resilient_http,retry,telemetry,web_fastapi]>=7.1.1",
+    "pycraftcore[a2a,application_configuration,authentication,circuit_breaker,http,logger,mcp_sdk,repository,resilient_http,retry,telemetry,web_fastapi]>=8.0.0",
     "pydantic>=2",
     "python-dotenv",
     "langchain",
@@ -67,8 +67,8 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
-#[tool.uv.sources]
-#pycraftcore = { path = "../pycraftcore", editable = true }
+[tool.uv.sources]
+pycraftcore = { path = "../pycraftcore", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

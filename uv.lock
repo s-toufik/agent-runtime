@@ -34,7 +34,7 @@ fastapi = [
 
 [[package]]
 name = "agent-runtime"
-version = "2.4.6"
+version = "2.4.7"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["fastapi"] },
@@ -49,7 +49,7 @@ dependencies = [
     { name = "langgraph-checkpoint-mongodb" },
     { name = "langgraph-checkpoint-sqlite" },
     { name = "opentelemetry-instrumentation-fastapi" },
-    { name = "pycraftcore", extra = ["application-configuration", "circuit-breaker", "http", "mcp-sdk", "repository", "resilient-http", "retry", "telemetry", "web-fastapi"] },
+    { name = "pycraftcore", extra = ["a2a", "application-configuration", "circuit-breaker", "http", "mcp-sdk", "repository", "resilient-http", "retry", "telemetry", "web-fastapi"] },
     { name = "pydantic" },
     { name = "pymongo" },
     { name = "python-dotenv" },
@@ -86,7 +86,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-mongodb" },
     { name = "langgraph-checkpoint-sqlite" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.66b2" },
-    { name = "pycraftcore", extras = ["application-configuration", "authentication", "circuit-breaker", "http", "logger", "mcp-sdk", "repository", "resilient-http", "retry", "telemetry", "web-fastapi"], specifier = ">=7.1.1" },
+    { name = "pycraftcore", extras = ["a2a", "application-configuration", "authentication", "circuit-breaker", "http", "logger", "mcp-sdk", "repository", "resilient-http", "retry", "telemetry", "web-fastapi"], editable = "../pycraftcore" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pymongo", specifier = ">=4.9,<4.18" },
     { name = "python-dotenv" },
@@ -2180,14 +2180,20 @@ wheels = [
 
 [[package]]
 name = "pycraftcore"
-version = "7.1.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0e/6d/1b342bbe1305849270e80068bd6d8c958c6a9ae22133a1cc24eb9a3b35db/pycraftcore-7.1.1.tar.gz", hash = "sha256:fb348ca1420fd2dca1028cfba238b95cf18ec9c547d43cba0ee00658b8ecbd1e", size = 111574, upload-time = "2026-12-05T21:54:48.893Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2f/d8/df13e811aa5c2620efaecdcd6b17607f6a17e2302d10f66a2c7d85759c75/pycraftcore-7.1.1-py3-none-any.whl", hash = "sha256:c65289c0e18a9be45a16e249e45f517cc8f947301a902dd068d5add93bb94125", size = 159432, upload-time = "2026-12-05T21:54:47.644Z" },
-]
+version = "8.0.0"
+source = { editable = "../pycraftcore" }
 
 [package.optional-dependencies]
+a2a = [
+    { name = "a2a-sdk" },
+    { name = "aiohttp" },
+    { name = "httpx" },
+    { name = "omegaconf" },
+    { name = "orjson" },
+    { name = "protobuf" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+]
 application-configuration = [
     { name = "aiohttp" },
     { name = "httpx" },
@@ -2258,6 +2264,139 @@ telemetry = [
 ]
 web-fastapi = [
     { name = "fastapi" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "a2a-sdk", marker = "extra == 'a2a'", specifier = ">=1.3,<2" },
+    { name = "aiobreaker", marker = "extra == 'circuit-breaker'" },
+    { name = "aiohttp", marker = "extra == 'http'" },
+    { name = "aiohttp", marker = "extra == 'resilient-http'" },
+    { name = "aiokafka", marker = "extra == 'messaging'", specifier = ">=0.12" },
+    { name = "aiosmtplib", marker = "extra == 'mail'", specifier = ">=4" },
+    { name = "aiosqlite", marker = "extra == 'repository'" },
+    { name = "blacksheep", marker = "extra == 'web-blacksheep'" },
+    { name = "cronsim", marker = "extra == 'scheduling'", specifier = ">=2.6" },
+    { name = "fastapi", marker = "extra == 'web-fastapi'" },
+    { name = "httpx", marker = "extra == 'a2a'" },
+    { name = "httpx", marker = "extra == 'chat'" },
+    { name = "httpx", marker = "extra == 'http'" },
+    { name = "httpx", marker = "extra == 'resilient-http'" },
+    { name = "httpx", marker = "extra == 'runtime-remote'" },
+    { name = "litestar", marker = "extra == 'web-litestar'" },
+    { name = "markdown-it-py", marker = "extra == 'mail'", specifier = ">=3" },
+    { name = "matplotlib", marker = "extra == 'runtime-sandbox'" },
+    { name = "mcp", marker = "extra == 'mcp-sdk'" },
+    { name = "msgpack", marker = "extra == 'serializer'" },
+    { name = "multidict", marker = "extra == 'web-litestar'", specifier = "<7.2" },
+    { name = "numpy", marker = "extra == 'computation-engine'" },
+    { name = "numpy", marker = "extra == 'runtime-sandbox'" },
+    { name = "omegaconf", marker = "extra == 'application-configuration'" },
+    { name = "openpyxl", marker = "extra == 'file-handler'" },
+    { name = "opentelemetry-api", marker = "extra == 'messaging'", specifier = ">=1.46" },
+    { name = "opentelemetry-api", marker = "extra == 'telemetry'", specifier = ">=1.46" },
+    { name = "opentelemetry-exporter-otlp", marker = "extra == 'telemetry'", specifier = ">=1.46" },
+    { name = "opentelemetry-instrumentation-logging", marker = "extra == 'telemetry'" },
+    { name = "opentelemetry-sdk", marker = "extra == 'telemetry'", specifier = ">=1.46" },
+    { name = "orjson", marker = "extra == 'file-handler'" },
+    { name = "orjson", marker = "extra == 'http'" },
+    { name = "orjson", marker = "extra == 'repository'" },
+    { name = "orjson", marker = "extra == 'serializer'" },
+    { name = "pandas", marker = "extra == 'runtime-sandbox'" },
+    { name = "protobuf", marker = "extra == 'a2a'" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'repository'" },
+    { name = "psycopg-pool", marker = "extra == 'repository'" },
+    { name = "pyarrow", marker = "extra == 'file-handler'" },
+    { name = "pycraftcore", extras = ["a2a"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["application-configuration"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["application-configuration", "authentication"], marker = "extra == 'chat'" },
+    { name = "pycraftcore", extras = ["application-configuration", "authentication"], marker = "extra == 'mail'" },
+    { name = "pycraftcore", extras = ["application-configuration", "authentication"], marker = "extra == 'repository'" },
+    { name = "pycraftcore", extras = ["application-configuration", "authentication", "context", "logger"], marker = "extra == 'messaging'" },
+    { name = "pycraftcore", extras = ["application-configuration", "context"], marker = "extra == 'telemetry'" },
+    { name = "pycraftcore", extras = ["application-configuration", "logger"], marker = "extra == 'a2a'" },
+    { name = "pycraftcore", extras = ["authentication"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["chat"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["circuit-breaker"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["circuit-breaker", "http", "logger", "retry", "telemetry"], marker = "extra == 'resilient-http'" },
+    { name = "pycraftcore", extras = ["computation-engine"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["context"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["context"], marker = "extra == 'web'" },
+    { name = "pycraftcore", extras = ["context", "logger"], marker = "extra == 'http'" },
+    { name = "pycraftcore", extras = ["dag"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["file-handler"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["http"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["jwt"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["logger"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["logger"], marker = "extra == 'circuit-breaker'" },
+    { name = "pycraftcore", extras = ["logger"], marker = "extra == 'retry'" },
+    { name = "pycraftcore", extras = ["logger"], marker = "extra == 'scheduling'" },
+    { name = "pycraftcore", extras = ["logger", "http", "authentication"], marker = "extra == 'application-configuration'" },
+    { name = "pycraftcore", extras = ["mail"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["mcp"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["mcp", "application-configuration", "authentication", "context", "logger", "web-starlette"], marker = "extra == 'mcp-sdk'" },
+    { name = "pycraftcore", extras = ["mcp-sdk"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["messaging"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["messaging", "repository"], marker = "extra == 'outbox'" },
+    { name = "pycraftcore", extras = ["outbox"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["profiler"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["query-language"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["repository"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["repository"], marker = "extra == 'work-queue'" },
+    { name = "pycraftcore", extras = ["resilient-http"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["retry"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["runtime"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["runtime"], marker = "extra == 'runtime-remote'" },
+    { name = "pycraftcore", extras = ["runtime"], marker = "extra == 'runtime-sandbox'" },
+    { name = "pycraftcore", extras = ["runtime-remote"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["runtime-sandbox"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["scheduling"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["serializer"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["telemetry"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["templating"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["web"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["web"], marker = "extra == 'web-blacksheep'" },
+    { name = "pycraftcore", extras = ["web"], marker = "extra == 'web-fastapi'" },
+    { name = "pycraftcore", extras = ["web"], marker = "extra == 'web-litestar'" },
+    { name = "pycraftcore", extras = ["web"], marker = "extra == 'web-starlette'" },
+    { name = "pycraftcore", extras = ["web-blacksheep"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["web-fastapi"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["web-litestar"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["web-starlette"], marker = "extra == 'all'" },
+    { name = "pycraftcore", extras = ["work-queue"], marker = "extra == 'all'" },
+    { name = "pydantic", marker = "extra == 'application-configuration'", specifier = ">=2" },
+    { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2" },
+    { name = "pydantic", marker = "extra == 'repository'", specifier = ">=2" },
+    { name = "pydantic", marker = "extra == 'runtime'", specifier = ">=2" },
+    { name = "pydantic", marker = "extra == 'serializer'", specifier = ">=2" },
+    { name = "pyinstrument", marker = "extra == 'profiler'" },
+    { name = "pyjwt", marker = "extra == 'jwt'" },
+    { name = "pymongo", marker = "extra == 'repository'" },
+    { name = "python-dateutil", marker = "extra == 'runtime-sandbox'" },
+    { name = "python-dotenv", marker = "extra == 'application-configuration'" },
+    { name = "pyyaml", marker = "extra == 'file-handler'" },
+    { name = "scipy", marker = "extra == 'computation-engine'" },
+    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'repository'", specifier = ">=2" },
+    { name = "sqlglot", marker = "extra == 'query-language'" },
+    { name = "starlette", marker = "extra == 'web-starlette'" },
+    { name = "tenacity", marker = "extra == 'retry'" },
+    { name = "xlrd", marker = "extra == 'file-handler'" },
+]
+provides-extras = ["authentication", "context", "logger", "profiler", "query-language", "computation-engine", "serializer", "file-handler", "jwt", "runtime", "web", "mcp", "templating", "dag", "circuit-breaker", "retry", "http", "web-fastapi", "web-litestar", "web-blacksheep", "web-starlette", "mcp-sdk", "resilient-http", "application-configuration", "telemetry", "repository", "messaging", "outbox", "a2a", "scheduling", "work-queue", "chat", "mail", "runtime-remote", "runtime-sandbox", "all"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "asgi-lifespan" },
+    { name = "hypothesis" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "scipy-stubs" },
+    { name = "ty" },
+    { name = "uvicorn" },
+    { name = "xlwt" },
 ]
 
 [[package]]

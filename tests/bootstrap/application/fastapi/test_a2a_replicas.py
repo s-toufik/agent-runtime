@@ -8,6 +8,8 @@ from a2a.client import A2ACardResolver, ClientConfig, create_client
 from a2a.server.cluster.task_store import VersionedTaskStore
 from a2a.server.context import ServerCallContext
 from a2a.types.a2a_pb2 import ListTasksRequest, SubscribeToTaskRequest, TaskState
+from pycraftcore.a2a import A2aTaskState
+from pycraftcore.a2a.adapter import TaskReading
 from pycraftcore.application_configuration.enum import ConnectorType
 from pycraftcore.application_configuration.enum.operation_type import OperationType
 from pycraftcore.application_configuration.model import DatabaseConnector, DatabaseOperation
@@ -16,7 +18,7 @@ from pycraftcore.logger.port import Logger
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from agent_runtime.adapter.outbound.agent.a2a.a2a_peer_agents import A2aPeerAgents
-from agent_runtime.adapter.outbound.agent.a2a.peer_task import PeerRun
+from agent_runtime.adapter.outbound.agent.a2a.peer_progress import peer_progress
 from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTurnEventStream
 from agent_runtime.adapter.outbound.llm.enum.answer_delivery import AnswerDelivery
 from agent_runtime.application.use_case.run_a2a_task import RunA2aTask
@@ -179,14 +181,15 @@ async def test_a_task_followed_from_another_replica_streams_what_its_turn_publis
         async with httpx.AsyncClient(timeout=5) as http:
             card = await A2ACardResolver(http, other_url).get_agent_card()
             client = await create_client(card, client_config=ClientConfig(httpx_client=http))
-            run = PeerRun()
+            reading = TaskReading()
             calls = [
                 progress.call_id
                 async for response in client.subscribe(SubscribeToTaskRequest(id=task_id))
-                if (progress := run.read(response)) is not None
+                if (update := reading.read(response)) is not None
+                and (progress := peer_progress(update)) is not None
             ]
         await asking
         await peers.close()
     assert not other.work.started.is_set()
-    assert run.state == TaskState.TASK_STATE_COMPLETED
+    assert reading.state is A2aTaskState.COMPLETED
     assert calls and calls[-1] == "call-29"
