@@ -22,6 +22,13 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [ pre-commit, pre-push ]
+      - id: lint-imports
+        name: Check the import contracts
+        entry: uv run lint-imports .importlinter
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [ pre-commit, pre-push ]
       - id: pytest
         name: Run unit tests
         entry: uv run pytest -n auto --maxfail=1 --disable-warnings
