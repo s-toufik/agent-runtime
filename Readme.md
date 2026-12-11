@@ -364,9 +364,9 @@ Health checks (`/actuator`) are not traced. Log lines written during a span carr
 
 ### Architecture
 
-Hexagonal: the rules in the middle know nothing about HTTP, LangChain, LangGraph or MCP. `tests/architecture/test_boundaries.py` fails the build if an import crosses a boundary.
+Hexagonal: the rules in the middle know nothing about HTTP, LangChain, LangGraph or MCP. The import-linter contracts in `pyproject.toml` (`[tool.importlinter]`) fail the build if an import crosses a boundary: `make imports` (`uv run lint-imports`) runs them, and so do `make check`, pre-commit and CI. A new rule is one more `[[tool.importlinter.contracts]]` entry.
 
-MCP is reached the way the web framework is: through pycraftcore. `McpTool` and `McpToolProvider` speak to pycraftcore's `McpClient` port (`pycraftcore.mcp`), and only `ToolsDI` builds the implementation, `SdkMcpClient` from `pycraftcore.mcp_sdk` (the official SDK: transport, retries, auth and request-id headers). Nothing under `src/agent_runtime/` imports `mcp` or `pycraftcore.mcp_sdk`, and a test checks it; changing the MCP library changes that one line of wiring.
+MCP is reached the way the web framework is: through pycraftcore. `McpTool` and `McpToolProvider` speak to pycraftcore's `McpClient` port (`pycraftcore.mcp`), and only `ToolsDI` builds the implementation, `SdkMcpClient` from `pycraftcore.mcp_sdk` (the official SDK: transport, retries, auth and request-id headers). Nothing under `src/agent_runtime/` imports `mcp` or `pycraftcore.mcp_sdk`, and a contract checks it; changing the MCP library changes that one line of wiring.
 
 ```text
   ┌─ bootstrap ──────────────────────────────────────────────────────────────┐
@@ -395,10 +395,10 @@ MCP is reached the way the web framework is: through pycraftcore. `McpTool` and 
 | `src/agent_runtime/domain/agent/` | `Agent` (name, description, `AgentSkill`s, `ToolScope`, `TurnShape`, peers, `AgentRoutes`, `AgentPrompts`), `PeerAgent`, `PeerRequest`, `PeerReply` |
 | `src/agent_runtime/domain/a2a/` | `TaskState` (and the rule from an `Outcome` to a task state), `TaskUpdate`, `A2aTaskRequest`, `TurnOptions` and the turn-options extension's keys. Plain Python: the SDK never reaches the domain |
 | `src/agent_runtime/application/agent/` | `DelegateTasksTool` (the `delegate_tasks` tool: one call, several agents at once, each reporting its progress) and its provider, `PeerDirectory` (the agents last found, which the plan and act steps pass to the model as `{agents}`, rendered by `prompts/agent_roster.py`); `ListAgents` is in `use_case/` |
-| `src/agent_runtime/adapter/outbound/agent/a2a/` | `A2aPeerAgents`: reads peers' cards and sends them messages with the SDK's client (the only client-side SDK code). `PeerTask`: one task asked of a peer, followed in its own asyncio task; released (`CancelTask`) when the asker stops following it before it ends. `A2aPeerAgents` keeps the releases in flight and lets them finish on `close()` |
+| `src/agent_runtime/adapter/outbound/agent/a2a/` | `A2aPeerAgents`: one `SdkA2aClient` (pycraftcore `a2a`) per peer, which reads its card, streams the task asked of it and cancels it on the peer when the asker stops following it before it ends. `peer_outcome` maps the task's final state to a `PeerOutcome`, `peer_progress` reads the peer's progress from its status updates. `close()` lets the cancellations in flight finish |
 | `src/agent_runtime/application/use_case/run_a2a_task.py` | `RunA2aTask`, behind `RunA2aTaskPort`: picks the model, runs `HandleMessage` in the task's conversation, and reports each event as a `TaskUpdate` |
 | `src/agent_runtime/adapter/inbound/a2a/` | The only code that knows the SDK: `A2aAgentExecutor` (the SDK's `AgentExecutor`, calls `RunA2aTask`), `A2aTaskPresenter` (a `TaskUpdate` → `TaskUpdater` calls), `agent_card` (an `AgentProfile` → the SDK's `AgentCard`; the served card adds the `TurnOptions` from `DescribeA2aOptions` as the turn-options extension), `turn_options_extension` (the extension's URI, its card entry, and reading its metadata keys), `DelegatingTaskStore` and `DelegatingTaskEventStream` (the versioned task store and the event stream chosen at boot, behind the handler built before them), `TaskRetention` (deletes the tasks of the store's table older than the `ttl` of the chosen operation, with their versions and events). The SDK does JSON-RPC, the task store, streaming and cancel |
-| `src/agent_runtime/adapter/inbound/exception/`, `turn_status.py` | What every inbound adapter shares: `ServerAtCapacityException` (503) and the step labels. Inbound adapters never import each other, and a test checks it |
+| `src/agent_runtime/adapter/inbound/exception/`, `turn_status.py` | What every inbound adapter shares: `ServerAtCapacityException` (503) and the step labels. Inbound adapters never import each other, and a contract checks it |
 | `src/agent_runtime/adapter/outbound/llm/` | One LangChain adapter per model role, `ModelCatalog`, and `langchain/prompts/`: the generic system prompts and `PromptBook` (each step's prompt: the agent's, else the generic one, checked at boot) |
 | `src/agent_runtime/adapter/outbound/tool/` | `Toolbox` (the tools the steps see) and `mcp/` (discovery and calls through pycraftcore's `McpClient`, and the scope's toolbox endpoint) |
 | `src/agent_runtime/adapter/outbound/langgraph/` | The graph: one node per step, edges built from `TurnPolicy`, state codec, checkpointer |
@@ -407,7 +407,7 @@ MCP is reached the way the web framework is: through pycraftcore. `McpTool` and 
 | `src/bootstrap/di/` | One wiring class per kind, each given what it needs: `ToolsDI` (MCP tools), `ModelsDI` (model providers and clients), `StorageDI` (conversation checkpointer, A2A task database, each with its SQLite fallback, or a `StorageUnavailableException` that stops the boot when `STORAGE_FALLBACK` is `false`), `WorkflowDI` (steps and graph), `A2aDI` (card, request handler, task store, event stream, cleanup). `AgentDI` composes them and builds the use cases |
 | `src/bootstrap/application/fastapi/` | The API: `router/` (`/v1` routes; the A2A card route and the SDK's JSON-RPC route), `schema/` (request and response bodies, pydantic), `fastapi_api.py` (the app, built with `pycraftcore.web_fastapi`, traced with the OpenTelemetry FastAPI instrumentation) |
 | `config/` | YAML configuration |
-| `tests/` | Unit, scenario and architecture tests |
+| `tests/` | Unit and scenario tests |
 
 ### A turn in the code
 
@@ -464,8 +464,9 @@ With `guardrail: true` in the agent's `agent.yml`, `TurnPolicy(screen=True)` rep
 ### Tests and checks
 
 ```bash
-make check        # ruff + ty + pytest
-make test         # unit, scenario and architecture tests: never calls a model
+make check        # ruff + import contracts + ty + pytest
+make imports      # the import-linter contracts in pyproject.toml
+make test         # unit and scenario tests: never calls a model
 make lint / make format / make typecheck
 ```
 
