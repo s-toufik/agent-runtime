@@ -364,7 +364,7 @@ Health checks (`/actuator`) are not traced. Log lines written during a span carr
 
 ### Architecture
 
-Hexagonal: the rules in the middle know nothing about HTTP, LangChain, LangGraph or MCP. The import-linter contracts in `pyproject.toml` (`[tool.importlinter]`) fail the build if an import crosses a boundary: `make imports` (`uv run lint-imports`) runs them, and so do `make check`, pre-commit and CI. A new rule is one more `[[tool.importlinter.contracts]]` entry.
+Hexagonal: the rules in the middle know nothing about HTTP, LangChain, LangGraph or MCP. The import-linter contracts in `.importlinter`, at the project's root fail the build if an import crosses a boundary: `make imports` (`uv run lint-imports .importlinter`) runs them, and so do `make check`, pre-commit and CI. A new rule is one more `[importlinter:contract:<id>]` section in that file.
 
 MCP is reached the way the web framework is: through pycraftcore. `McpTool` and `McpToolProvider` speak to pycraftcore's `McpClient` port (`pycraftcore.mcp`), and only `ToolsDI` builds the implementation, `SdkMcpClient` from `pycraftcore.mcp_sdk` (the official SDK: transport, retries, auth and request-id headers). Nothing under `src/agent_runtime/` imports `mcp` or `pycraftcore.mcp_sdk`, and a contract checks it; changing the MCP library changes that one line of wiring.
 
@@ -465,7 +465,7 @@ With `guardrail: true` in the agent's `agent.yml`, `TurnPolicy(screen=True)` rep
 
 ```bash
 make check        # ruff + import contracts + ty + pytest
-make imports      # the import-linter contracts in pyproject.toml
+make imports      # the import-linter contracts in .importlinter
 make test         # unit and scenario tests: never calls a model
 make lint / make format / make typecheck
 ```
