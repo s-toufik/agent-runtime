@@ -251,7 +251,7 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 | `DB_SQLITE_CHECKPOINT_HOST` / `_NAME` | required | SQLite fallback (folder and file name); A2A tasks fall back to `a2a_tasks.db` in the same folder |
 | `DB_POSTGRES_A2A_HOST` / `_PORT` / `_NAME` / `_USERNAME` / `_PASSWORD` | empty, `5432`, `agent_runtime` | A2A task storage in PostgreSQL; no host: SQLite |
 | `STORAGE_FALLBACK` | `true` | `true`: a MongoDB or PostgreSQL that is unreachable or has no host is replaced by a local SQLite file, with a warning. `false`: the agent refuses to start instead, so replicas never write to separate files. The Helm values set `false` |
-| `OTEL_HOST`, `OTEL_PORT` | required | OpenTelemetry collector (gRPC); an empty host turns telemetry off |
+| `OTEL_HOST`, `OTEL_PORT` | required | An OTLP receiver (gRPC), such as Grafana Alloy; an empty host turns telemetry off |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports; the Helm values set `5000` so live views (homelab-ui's Agents map) follow within seconds |
 
 "Required" variables must exist; an empty value is fine when the feature is unused.
@@ -268,7 +268,7 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 | `operation/database.yml` | What each use stores where: `conversation_mongodb` (database `agent_{agent}`, `checkpoints` and `writes` collections, `ttl` a week), `conversation_sqlite` (file name), `a2a_tasks_postgresql` and `a2a_tasks_sqlite` (database or file, table `tasks_{agent}`, `ttl` from `A2A_TASK_TTL`). The A2A SDK adds two tables next to it, shared by the agents of that database: `task_versions` (a version per task, so two replicas never overwrite each other) and `task_events` (each task's updates, read by `SubscribeToTask` on another replica). `{agent}` is replaced by the agent's name. At boot, the `ttl` of `conversation_mongodb` is applied to the MongoDB TTL indexes already there (pycraftcore's `MongoTtlIndex`), so changing it needs no manual step; the MongoDB user needs `collMod` (`dbAdmin` or root). An operation without `ttl` keeps its data |
 | `connector/a2a.yml` | `a2a_self`, the A2A endpoint the card announces (`base_url` from `A2A_URL`; empty: the address the card was read from) and its binding, `JSONRPC`, the only one served; `agent_peer`, the template of the connector to each agent in `peers` (timeout, binding, auth), whose address comes from `AGENT_<PEER>_URL` |
 | `operation/a2a.yml` | `a2a`: the A2A endpoint this agent serves (`a2a_self`) |
-| `connector/telemetry.yml` | The OpenTelemetry collector |
+| `connector/telemetry.yml` | The OTLP receiver (Grafana Alloy in the homelab) |
 | `operation/llm.yml` | The models users can pick, and their parameters |
 | `operation/agent.yml` | Which model each step uses |
 | `server/asgi.yml` | How the API is served: `base_path`, `docs`, `cors_origins`, and `parameters` (`max_concurrent_streams`, `answer_delivery`) |
@@ -339,7 +339,7 @@ One format for every line; the third column is the request id (the conversation 
 2026-09-27 10:47:52.310 | INFO     | my-conversation | handle_message:handle:42 - turn finished: answered, 1/20 steps in 4.5s
 ```
 
-Every message ends with a `turn finished` line (outcome, steps, duration), or a `turn cancelled after …` warning when the client left first. With `OTEL_HOST` set, the same lines also go to the OpenTelemetry collector, with `request_id` as an attribute, under the service name `agent-<name>` (`AGENT`), so each agent's logs and traces are apart in Grafana: `{service_name="agent-observation"}`. Metrics go the same way: the HTTP requests in flight (`http_server_active_requests`) and the tasks handed to other agents (`agent_delegations_active`). agent-runtime registers its meter provider as OpenTelemetry's global one at boot, since pycraftcore registers only its tracer provider, so the FastAPI instrumentation's metrics are exported too.
+Every message ends with a `turn finished` line (outcome, steps, duration), or a `turn cancelled after …` warning when the client left first. With `OTEL_HOST` set, the same lines also go to that OTLP receiver, with `request_id` as an attribute, under the service name `agent-<name>` (`AGENT`), so each agent's logs and traces are apart in Grafana: `{service_name="agent-observation"}`. Metrics go the same way: the HTTP requests in flight (`http_server_active_requests`) and the tasks handed to other agents (`agent_delegations_active`). agent-runtime registers its meter provider as OpenTelemetry's global one at boot, since pycraftcore registers only its tracer provider, so the FastAPI instrumentation's metrics are exported too.
 
 ### Traces
 
