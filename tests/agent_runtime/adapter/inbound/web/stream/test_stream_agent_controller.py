@@ -19,6 +19,7 @@ from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 from agent_runtime.domain.workflow.step import Step
 from tests.support.a2a import SlowToStopUseCase
+from tests.support.conversations import open_conversations
 
 REQUEST = AgentRequest(message="hi", model_name="m", request_id="r1")
 
@@ -64,7 +65,9 @@ async def test_a_turn_streams_its_status_then_the_answer_then_complete(logger) -
         TurnEvent.answer_delta("Hel"),
         _finished("Hello"),
     ]
-    controller = StreamAgentController(ScriptedUseCase(events), QueueTurnEventStream, logger)
+    controller = StreamAgentController(
+        ScriptedUseCase(events), open_conversations(), QueueTurnEventStream, logger
+    )
 
     chunks = await _drain(await controller.execute(REQUEST))
 
@@ -85,7 +88,11 @@ async def test_a_turn_streams_its_status_then_the_answer_then_complete(logger) -
 
 async def test_admission_is_released_after_a_stream_completes(logger) -> None:
     controller = StreamAgentController(
-        ScriptedUseCase([]), QueueTurnEventStream, logger, max_concurrent_streams=1
+        ScriptedUseCase([]),
+        open_conversations(),
+        QueueTurnEventStream,
+        logger,
+        max_concurrent_streams=1,
     )
 
     await _drain(await controller.execute(REQUEST))
@@ -97,7 +104,11 @@ async def test_admission_is_released_when_setup_itself_raises(logger) -> None:
         raise RuntimeError("queue construction failed")
 
     controller = StreamAgentController(
-        ScriptedUseCase([]), broken_stream_events, logger, max_concurrent_streams=1
+        ScriptedUseCase([]),
+        open_conversations(),
+        broken_stream_events,
+        logger,
+        max_concurrent_streams=1,
     )
 
     with pytest.raises(RuntimeError, match="queue construction failed"):
@@ -108,7 +119,11 @@ async def test_admission_is_released_when_setup_itself_raises(logger) -> None:
 
 async def test_rejects_when_at_capacity(logger) -> None:
     controller = StreamAgentController(
-        ScriptedUseCase([]), QueueTurnEventStream, logger, max_concurrent_streams=1
+        ScriptedUseCase([]),
+        open_conversations(),
+        QueueTurnEventStream,
+        logger,
+        max_concurrent_streams=1,
     )
     await controller._admission.acquire()
 
@@ -121,7 +136,7 @@ async def test_rejects_when_at_capacity(logger) -> None:
 async def test_a_heartbeat_is_sent_while_the_turn_is_silent(logger) -> None:
     use_case = HangingUseCase()
     controller = StreamAgentController(
-        use_case, QueueTurnEventStream, logger, heartbeat_seconds=0.01
+        use_case, open_conversations(), QueueTurnEventStream, logger, heartbeat_seconds=0.01
     )
     stream = await controller.execute(REQUEST)
 
@@ -134,13 +149,18 @@ async def test_a_heartbeat_is_sent_while_the_turn_is_silent(logger) -> None:
 async def test_closing_the_stream_cancels_the_use_case_and_releases_admission(logger) -> None:
     use_case = HangingUseCase()
     controller = StreamAgentController(
-        use_case, QueueTurnEventStream, logger, max_concurrent_streams=1, heartbeat_seconds=0.01
+        use_case,
+        open_conversations(),
+        QueueTurnEventStream,
+        logger,
+        max_concurrent_streams=1,
+        heartbeat_seconds=0.01,
     )
     stream = await controller.execute(REQUEST)
     await anext(stream)
     await use_case.started.wait()
 
-    await stream.aclose()  # what the web framework does when the client goes away
+    await stream.aclose()
 
     assert use_case.cancelled.is_set()
     assert logger.messages("warning")
@@ -149,7 +169,7 @@ async def test_closing_the_stream_cancels_the_use_case_and_releases_admission(lo
 
 async def test_cancelling_the_stream_cancels_the_use_case(logger) -> None:
     use_case = HangingUseCase()
-    controller = StreamAgentController(use_case, QueueTurnEventStream, logger)
+    controller = StreamAgentController(use_case, open_conversations(), QueueTurnEventStream, logger)
     stream = await controller.execute(REQUEST)
 
     consumer = asyncio.create_task(_drain(stream))
@@ -164,7 +184,7 @@ async def test_cancelling_the_stream_cancels_the_use_case(logger) -> None:
 async def test_a_stream_torn_down_again_and_again_lets_the_turn_finish_stopping(logger) -> None:
     use_case = SlowToStopUseCase()
     controller = StreamAgentController(
-        use_case, QueueTurnEventStream, logger, max_concurrent_streams=1
+        use_case, open_conversations(), QueueTurnEventStream, logger, max_concurrent_streams=1
     )
     consumer = asyncio.create_task(_drain(await controller.execute(REQUEST)))
     await use_case.started.wait()
@@ -188,7 +208,9 @@ async def test_an_unexpected_error_yields_an_error_frame_then_reraises(logger) -
             raise RuntimeError("queue broke")
             yield  # pragma: no cover
 
-    controller = StreamAgentController(ScriptedUseCase([]), BrokenEvents, logger)
+    controller = StreamAgentController(
+        ScriptedUseCase([]), open_conversations(), BrokenEvents, logger
+    )
 
     chunks = []
     with pytest.raises(RuntimeError, match="queue broke"):

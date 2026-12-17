@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from agent_runtime.adapter.inbound.web.stream.sse_presenter import APPROVAL_PROMPT, SsePresenter
+from agent_runtime.adapter.inbound.web.stream.answer_presentation import APPROVAL_PROMPT
+from agent_runtime.adapter.inbound.web.stream.sse_presenter import SsePresenter
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.turn.answer import Answer

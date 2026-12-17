@@ -1,54 +1,41 @@
-venv:
-	uv venv
+.DEFAULT_GOAL := help
 
-install:
-	uv sync
+help: ## List the targets
+	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-install_dev:
+install: ## Install the dependencies, the dev tools included
 	uv sync --group dev
 
-update_dependency:
-ifdef PACKAGE
-	uv lock --upgrade-package $(PACKAGE)
-else
-	uv lock --upgrade
-endif
-	uv sync
+lock: ## Refresh the lockfile, or only PACKAGE=<name>
+	uv lock $(if $(PACKAGE),--upgrade-package $(PACKAGE),--upgrade)
 
-test:
-	uv run pytest --disable-warnings
-
-lint:
-	uv run ruff check .
-
-imports:
-	uv run lint-imports .importlinter
-
-fix:
-	uv run ruff check --fix .
-
-format:
+format: ## Format the code
 	uv run ruff format .
 
-typecheck:
+lint: ## Lint the code
+	uv run ruff check .
+
+imports: ## Check the import contracts
+	uv run lint-imports .importlinter
+
+typecheck: ## Type-check the code
 	uv run ty check
 
-check:
-	$(MAKE) lint
-	$(MAKE) imports
-	$(MAKE) typecheck
-	$(MAKE) test
+test: ## Run the tests
+	uv run pytest -n auto --disable-warnings
 
-# --- run -------------------------------------------------------------------
-run:
-	uv run granian --interface asgi --factory --host 0.0.0.0 --port 8001 --access-log --access-log-fmt '%(addr)s %(method)s %(path)s %(status)d %(dt_ms).1fms' bootstrap.application.agent_application:create_agent_application
+check: ## Run every check CI runs
+	uv run ruff format --check .
+	$(MAKE) lint imports typecheck test
 
-clean:
-	rm -rf dist src/*.egg-info
+migrate: ## Apply the migrations to DATABASE_URL
+	uv run pycraftcore-migrate migrations
 
-build:
-	rm -rf dist src/*.egg-info
-	uv build
+run: ## Serve the agent named by AGENT on localhost:8001
+	uv run granian --interface asgi --factory --host 127.0.0.1 --port 8001 --access-log bootstrap.application.agent_application:create_agent_application
 
-docker_build:
-	docker build -f devops/docker/Dockerfile -t agent:local .
+image: ## Build the image as agent-runtime:local
+	docker build -f devops/docker/Dockerfile -t agent-runtime:local .
+
+hooks: ## Install the git hooks
+	uv run pre-commit install --hook-type pre-commit --hook-type pre-push

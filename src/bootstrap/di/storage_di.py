@@ -1,40 +1,41 @@
-import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Any
 
-import aiosqlite
-from langgraph.checkpoint.mongodb import MongoDBSaver
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 from pycraftcore.application_configuration import ApplicationConfiguration
 from pycraftcore.application_configuration.model import DatabaseOperation
 from pycraftcore.logger.port import Logger
 from pycraftcore.repository.adapter import (
-    MongoRepositoryFactory,
-    MongoSettingsMapper,
-    MongoTtlIndex,
     PostgresEngineBuilder,
+    PostgresRepositoryFactory,
     PostgresSettingsMapper,
     SqlAlchemyRepositoryFactory,
-    SqliteEngineBuilder,
-    SqliteRepositoryFactory,
-    SqliteSettingsMapper,
 )
 from pycraftcore.repository.port import AsyncRepositoryFactory
-from pymongo import MongoClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from agent_runtime.adapter.outbound.conversation.sql_transcript_repository import (
+    SqlTranscriptRepository,
+)
+from agent_runtime.adapter.outbound.conversation.turn_event_codec import TurnEventCodec
+from agent_runtime.adapter.outbound.langgraph.langgraph_conversation_memory import (
+    LangGraphConversationMemory,
+)
 from bootstrap.di.storage_unavailable_exception import StorageUnavailableException
 
-CONVERSATION_MONGODB: str = "conversation_mongodb"
-CONVERSATION_SQLITE: str = "conversation_sqlite"
+CONVERSATION_POSTGRESQL: str = "conversation_postgresql"
 A2A_TASKS_POSTGRESQL: str = "a2a_tasks_postgresql"
-A2A_TASKS_SQLITE: str = "a2a_tasks_sqlite"
-CHECKPOINTS: str = "checkpoints"
-WRITES: str = "writes"
-CHECKPOINT_TTL_FIELD: str = "created_at"
 AGENT_PLACEHOLDER: str = "{agent}"
+CHECKPOINT_CONNECTION: dict[str, Any] = {
+    "autocommit": True,
+    "prepare_threshold": 0,
+    "row_factory": dict_row,
+}
 
-Checkpointer = AsyncSqliteSaver | MongoDBSaver
 Register = Callable[[AsyncRepositoryFactory], AsyncRepositoryFactory]
 
 
@@ -51,82 +52,50 @@ class StorageDI:
         logger: Logger,
         register: Register,
         agent: str,
-        *,
-        fallback: bool,
     ) -> None:
         self._configuration = configuration
         self._logger = logger
         self._register = register
         self._agent = agent.replace("-", "_")
-        self._fallback = fallback
+        self._pool: AsyncConnectionPool[Any] | None = None
+        self._saver: AsyncPostgresSaver | None = None
 
-    async def checkpointer(self) -> Checkpointer:
+    async def checkpointer(self) -> AsyncPostgresSaver:
+        if self._saver is None:
+            saver = AsyncPostgresSaver(await self._checkpoint_pool())
+            await saver.setup()
+            self._saver = saver
+            self._logger.info("Conversations are kept in PostgreSQL")
+        return self._saver
+
+    async def conversation_memory(self) -> LangGraphConversationMemory:
+        return LangGraphConversationMemory(await self.checkpointer(), await self._checkpoint_pool())
+
+    async def transcripts(self) -> SqlTranscriptRepository:
+        operation = self._operation(CONVERSATION_POSTGRESQL)
+        factory = PostgresRepositoryFactory(PostgresSettingsMapper(operation)())
         try:
-            mongo_saver: MongoDBSaver = await self._mongodb_checkpointer()
-        except StorageUnavailableException as unavailable:
-            self._fall_back(unavailable)
-            self._logger.info("Using Sqlite checkpointer with no TTL")
-            return AsyncSqliteSaver(await self._sqlite_connection(CONVERSATION_SQLITE))
-        self._logger.info("Using MongoDB checkpointer with TTL")
-        return mongo_saver
-
-    async def a2a_tasks(self) -> A2aTaskStorage:
-        postgresql = self._operation(A2A_TASKS_POSTGRESQL)
-        try:
-            engine: AsyncEngine = await self._postgres_engine(postgresql)
-        except StorageUnavailableException as unavailable:
-            self._fall_back(unavailable)
-            self._logger.info("Storing A2A tasks in SQLite")
-            sqlite = self._operation(A2A_TASKS_SQLITE)
-            builder = SqliteEngineBuilder(SqliteSettingsMapper(sqlite)())
-            return A2aTaskStorage(await self._engine(SqlAlchemyRepositoryFactory(builder)), sqlite)
-        self._logger.info("Storing A2A tasks in PostgreSQL")
-        return A2aTaskStorage(engine, postgresql)
-
-    def _fall_back(self, unavailable: StorageUnavailableException) -> None:
-        if not self._fallback:
-            raise unavailable
-        self._logger.warning(f"{unavailable}: falling back to SQLite")
-
-    async def _mongodb_checkpointer(self) -> MongoDBSaver:
-        operation = self._operation(CONVERSATION_MONGODB)
-        client: MongoClient = await self._mongo_client(operation)
-        checkpoints, writes = operation.collection(CHECKPOINTS), operation.collection(WRITES)
-        if operation.ttl is not None:
-            ttl_index = MongoTtlIndex(CHECKPOINT_TTL_FIELD, operation.ttl)
-            for collection in (checkpoints, writes):
-                await ttl_index.ensure(client[operation.database][collection])
-        return await asyncio.to_thread(
-            MongoDBSaver,
-            client,
-            db_name=operation.database,
-            checkpoint_collection_name=checkpoints,
-            writes_collection_name=writes,
-            ttl=operation.ttl,
-        )
-
-    async def _mongo_client(self, operation: DatabaseOperation) -> MongoClient:
-        factory = MongoRepositoryFactory(MongoSettingsMapper(operation)())
-        self._register(factory)
-        try:
-            await factory.ping()
-            return await factory.connection()
+            repository = await factory.connect()
         except Exception as exception:
             await factory.disconnect()
             raise StorageUnavailableException(
-                f"MongoDB '{operation.name}' unavailable: {exception}"
+                f"PostgreSQL '{operation.name}' unavailable: {exception}"
             ) from exception
-
-    async def _sqlite_connection(self, name: str) -> aiosqlite.Connection:
-        factory = SqliteRepositoryFactory(SqliteSettingsMapper(self._operation(name))())
         self._register(factory)
-        return await factory.connection()
+        return SqlTranscriptRepository(repository, TurnEventCodec())
 
-    async def _postgres_engine(self, operation: DatabaseOperation) -> AsyncEngine:
-        if not operation.connector.host.strip():
-            raise StorageUnavailableException(f"PostgreSQL '{operation.name}' has no host")
-        settings = PostgresSettingsMapper(operation)()
-        factory = SqlAlchemyRepositoryFactory(PostgresEngineBuilder(settings))
+    def conversation_ttl(self) -> timedelta | None:
+        ttl: int | None = self._operation(CONVERSATION_POSTGRESQL).ttl
+        if ttl is None:
+            self._logger.info("Conversations have no ttl: kept")
+            return None
+        return timedelta(seconds=ttl)
+
+    async def a2a_tasks(self) -> A2aTaskStorage:
+        operation = self._operation(A2A_TASKS_POSTGRESQL)
+        factory = SqlAlchemyRepositoryFactory(
+            PostgresEngineBuilder(PostgresSettingsMapper(operation)())
+        )
         try:
             await factory.ping()
         except Exception as exception:
@@ -134,11 +103,37 @@ class StorageDI:
             raise StorageUnavailableException(
                 f"PostgreSQL '{operation.name}' unavailable: {exception}"
             ) from exception
-        return await self._engine(factory)
-
-    async def _engine(self, factory: SqlAlchemyRepositoryFactory) -> AsyncEngine:
         self._register(factory)
-        return await factory.connection()
+        self._logger.info("A2A tasks are kept in PostgreSQL")
+        return A2aTaskStorage(await factory.connection(), operation)
+
+    async def close(self) -> None:
+        if self._pool is not None:
+            await self._pool.close()
+            self._pool = None
+            self._saver = None
+
+    async def _checkpoint_pool(self) -> AsyncConnectionPool[Any]:
+        if self._pool is not None:
+            return self._pool
+        operation = self._operation(CONVERSATION_POSTGRESQL)
+        settings = PostgresSettingsMapper(operation)()
+        pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
+            settings.conninfo,
+            min_size=settings.min_pool_size,
+            max_size=settings.max_pool_size,
+            kwargs=CHECKPOINT_CONNECTION,
+            open=False,
+        )
+        try:
+            await pool.open(wait=True, timeout=float(settings.connect_timeout))
+        except Exception as exception:
+            await pool.close()
+            raise StorageUnavailableException(
+                f"PostgreSQL '{operation.name}' unavailable: {exception}"
+            ) from exception
+        self._pool = pool
+        return pool
 
     def _operation(self, name: str) -> DatabaseOperation:
         operation: DatabaseOperation = self._configuration.operation.database(name)

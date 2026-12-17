@@ -1,6 +1,5 @@
 import os
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -54,26 +53,25 @@ def anyio_backend() -> Any:
 
 
 @pytest.fixture(autouse=True)
-def _test_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    apply_test_environment(monkeypatch, tmp_path)
+def _test_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    apply_test_environment(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
-def _fake_mongo_client(monkeypatch):
-    from pycraftcore.repository.adapter.no_sql.mongodb import factory as mongo_factory
+def _in_memory_storage(monkeypatch):
+    from bootstrap.di import agent_di
+    from tests.support.storage import InMemoryStorage
 
-    class _UnreachableMongoClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
+    monkeypatch.setattr(agent_di, "StorageDI", InMemoryStorage)
 
-        @property
-        def admin(self):
-            raise ConnectionError("no MongoDB available in tests")
 
-        def close(self) -> None:
-            pass
+@pytest.fixture(autouse=True)
+def _test_identity(monkeypatch):
+    from bootstrap.di import agent_di
+    from tests.support.identity import AcceptingTokens, StaticTokenProvider
 
-    monkeypatch.setattr(mongo_factory, "MongoClient", _UnreachableMongoClient)
+    monkeypatch.setattr(agent_di, "JwksTokenVerifier", AcceptingTokens)
+    monkeypatch.setattr(agent_di, "ClientCredentialsTokenProvider", StaticTokenProvider)
 
 
 @pytest.fixture(autouse=True)

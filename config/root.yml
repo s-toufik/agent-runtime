@@ -12,8 +12,6 @@ application_configuration:
       nvidia_llm: ${connector.nvidia_llm_provider}
       homelab_llm: ${connector.homelab_llm_provider}
     database:
-      mongodb: ${connector.mongodb}
-      sqlite: ${connector.sqlite}
       postgresql: ${connector.postgresql}
     telemetry:
       open_telemetry: ${connector.telemetry}
@@ -24,10 +22,8 @@ application_configuration:
       agent_peer: ${connector.agent_peer}
 
   operation:
-    conversation_mongodb: ${operation.conversation_mongodb}
-    conversation_sqlite: ${operation.conversation_sqlite}
+    conversation_postgresql: ${operation.conversation_postgresql}
     a2a_tasks_postgresql: ${operation.a2a_tasks_postgresql}
-    a2a_tasks_sqlite: ${operation.a2a_tasks_sqlite}
     a2a: ${operation.a2a}
     qwen3_5-0_8b: ${operation.qwen3_5-0_8b}
     qwen3_5-2b: ${operation.qwen3_5-2b}

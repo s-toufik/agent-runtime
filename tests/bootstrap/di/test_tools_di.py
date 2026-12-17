@@ -21,6 +21,7 @@ from pycraftcore.authentication.model.no_auth import NoAuth
 from pycraftcore.logger.enum import LogLevel
 from pycraftcore.mcp import McpUnavailableException, RemoteTool
 
+from agent_runtime.application.agent.activity_tracker import ActivityTracker
 from agent_runtime.domain.agent.tool_scope import ToolScope
 from bootstrap.di.agent_di import AgentDI
 from bootstrap.di.tools_di import EXTERNAL_MCP_PREFIX, MCP_CONNECTOR_NAME, ToolsDI
@@ -40,6 +41,11 @@ def _connector(name: str, base_url: str) -> McpConnector:
     )
 
 
+class StaticTokens:
+    async def access_token(self) -> str:
+        return "service-token"
+
+
 def _tools(
     logger,
     scope: ToolScope | None = None,
@@ -55,7 +61,7 @@ def _tools(
         connector=ConnectorRegistry({ConnectorType.mcp: by_type}),
         operation=OperationRegistry({operation.name: operation for operation in operations}),
     )
-    return ToolsDI(configuration, logger, scope)
+    return ToolsDI(configuration, logger, StaticTokens(), ActivityTracker(), scope)
 
 
 TOOLBOX = {MCP_CONNECTOR_NAME: _connector("toolbox", "http://localhost:8001/mcp")}
@@ -93,7 +99,7 @@ def test_each_mcp_server_is_refreshed_at_the_pace_its_connector_sets(logger) -> 
     assert source.policy == McpRefresh(interval=120, retry_delay=2, max_retry_delay=30)
 
 
-def test_the_headers_of_a_connector_s_mcp_operation_reach_its_client(logger) -> None:
+async def test_the_headers_of_a_connector_s_mcp_operation_reach_its_client(logger) -> None:
     toolbox = _connector("toolbox", "http://localhost:8001/mcp")
     operation = McpOperation(
         name="toolbox_calls",
@@ -104,7 +110,10 @@ def test_the_headers_of_a_connector_s_mcp_operation_reach_its_client(logger) -> 
 
     tools = _tools(logger, operations=(operation,), **{MCP_CONNECTOR_NAME: toolbox})
 
-    assert tools.clients["toolbox"]._headers() == {"X-Team": "kitchen"}
+    assert await tools.clients["toolbox"]._headers() == {
+        "X-Team": "kitchen",
+        "Authorization": "Bearer service-token",
+    }
 
 
 async def test_close_is_a_no_op_when_nothing_was_built(logger) -> None:
@@ -208,3 +217,13 @@ def test_the_supervisor_asks_the_agents_that_have_a_url(monkeypatch) -> None:
 
 def test_an_agent_without_peers_asks_nobody(logger) -> None:
     assert _tools(logger, **TOOLBOX)._peer_sources() == []
+
+
+async def test_only_the_toolbox_is_called_with_the_service_token(logger) -> None:
+    tools = _tools(
+        logger,
+        **TOOLBOX,
+        external_mcp_search=_connector("external_mcp_search", "http://localhost:8002/mcp"),
+    )
+
+    assert "Authorization" not in await tools.clients["external_mcp_search"]._headers()

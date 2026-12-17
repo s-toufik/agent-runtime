@@ -1,65 +1,30 @@
-replicas: 1
-
-ports:
-  - name: http
-    port: 8000
-    hostPort: 8000
+port: 8000
 
 env:
   APP_ENV: deploy
   LOG_LEVEL: INFO
   DEPLOYMENT_ENVIRONMENT: homelab
-  OTEL_HOST: alloy
-  OTEL_PORT: "4317"
   OTEL_METRIC_EXPORT_INTERVAL: "5000"
-  TOOLBOX_URL: http://agent-toolbox:8001/mcp
-  NVIDIA_LLM_BASE_URL: https://integrate.api.nvidia.com/v1
-  WEB_DOCS: "true"
   AGENT_ANSWER_DELIVERY: stream
   MAX_CONCURRENT_STREAMS: "200"
-  STORAGE_FALLBACK: "false"
-  DB_MONGO_CHECKPOINT_HOST: mongodb
-  DB_MONGO_CHECKPOINT_PORT: "27017"
-  DB_SQLITE_CHECKPOINT_HOST: /data/sqlite
-  DB_SQLITE_CHECKPOINT_NAME: checkpoint
-  DB_POSTGRES_A2A_HOST: postgres-rw
-  DB_POSTGRES_A2A_PORT: "5432"
-  DB_POSTGRES_A2A_NAME: agent_runtime
+  HOMELAB_LLM_BASE_URL: http://llm.llm.svc:8080/v1
+  NVIDIA_LLM_BASE_URL: https://integrate.api.nvidia.com/v1
+  TOOLBOX_URL: http://agent-toolbox.apps.svc/mcp
+  AGENT_OBSERVATION_URL: http://agent-observation.apps.svc
+  AGENT_ANALYSIS_URL: http://agent-analysis.apps.svc
+  AGENT_CODING_URL: http://agent-coding.apps.svc
+  AGENT_SECURITY_URL: http://agent-security.apps.svc
+  AGENT_KITCHEN_URL: http://agent-kitchen.apps.svc
+  AGENT_TRAVEL_URL: http://agent-travel.apps.svc
 
-secretEnv:
-  TOOLBOX_TOKEN: { secret: agent-toolbox-token, key: token }
-  NVIDIA_LLM_API_KEY: { secret: agent-runtime, key: llm-api-key }
-  DB_MONGO_CHECKPOINT_USERNAME: { secret: mongodb, key: username }
-  DB_MONGO_CHECKPOINT_PASSWORD: { secret: mongodb, key: password }
-  DB_POSTGRES_A2A_USERNAME: { secret: pg-role-agent-runtime, key: username }
-  DB_POSTGRES_A2A_PASSWORD: { secret: pg-role-agent-runtime, key: password }
-
-probes:
-  startup:
-    httpGet: { path: /actuator/health, port: http }
-    periodSeconds: 5
-    failureThreshold: 36
-  readiness:
-    httpGet: { path: /actuator/health/readiness, port: http }
-    periodSeconds: 10
-  liveness:
-    httpGet: { path: /actuator/health/liveness, port: http }
-    periodSeconds: 20
-    failureThreshold: 6
+migrations:
+  command:
+    - pycraftcore-migrate
+    - /app/migrations
 
 resources:
-  requests: { cpu: 100m, memory: 256Mi }
-  limits: { cpu: "1", memory: 512Mi }
-
-persistence:
-  sqlite:
-    mountPath: /data/sqlite
-    size: 1Gi
-
-podAnnotations:
-  homelab.io/logs: otlp
-
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

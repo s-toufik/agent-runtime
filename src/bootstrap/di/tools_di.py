@@ -2,22 +2,25 @@ import os
 from collections.abc import Mapping
 from functools import cached_property
 
+import httpx
 from pycraftcore.application_configuration import ApplicationConfiguration
 from pycraftcore.application_configuration.enum import ConnectorType
 from pycraftcore.application_configuration.model import A2aConnector, McpConnector, McpOperation
+from pycraftcore.authentication.port import AccessTokenProvider
 from pycraftcore.logger.port import Logger
 from pycraftcore.mcp_sdk import SdkMcpClient
+from pycraftcore.oidc import AccessTokenAuth
 
 from agent_runtime.adapter.outbound.agent.a2a.a2a_peer_agents import A2aPeerAgents
 from agent_runtime.adapter.outbound.langgraph.langgraph_event_publisher import (
     LangGraphEventPublisher,
 )
-from agent_runtime.adapter.outbound.telemetry.otel_delegation_meter import OtelDelegationMeter
 from agent_runtime.adapter.outbound.tool.mcp.mcp_tool_provider import McpToolProvider
 from agent_runtime.adapter.outbound.tool.mcp.scoped_endpoint import scoped_connector
 from agent_runtime.adapter.outbound.tool.toolbox import Toolbox
 from agent_runtime.application.agent.delegate_tasks_tool import DelegateTasksProvider
 from agent_runtime.application.agent.peer_directory import PeerDirectory
+from agent_runtime.application.port.outbound.delegation_meter import DelegationMeter
 from agent_runtime.application.port.outbound.tool_provider import ToolSource
 from agent_runtime.application.tool.tool_catalog_refresher import ToolCatalogRefresher
 from agent_runtime.application.tool.tool_registry import ToolRegistry
@@ -34,11 +37,15 @@ class ToolsDI:
         self,
         configuration: ApplicationConfiguration,
         logger: Logger,
+        tokens: AccessTokenProvider,
+        delegations: DelegationMeter,
         scope: ToolScope | None = None,
         peers: tuple[str, ...] = (),
     ) -> None:
         self._configuration = configuration
         self._logger = logger
+        self._tokens = tokens
+        self._delegations = delegations
         self._scope = scope or ToolScope()
         self._peers = peers
 
@@ -76,7 +83,12 @@ class ToolsDI:
     def clients(self) -> dict[str, SdkMcpClient]:
         operations: dict[str, McpOperation] = self._operations
         return {
-            name: SdkMcpClient(connector, operations.get(connector.name), self._logger)
+            name: SdkMcpClient(
+                connector,
+                operations.get(connector.name),
+                self._logger,
+                tokens=self._tokens if name == MCP_CONNECTOR_NAME else None,
+            )
             for name, connector in self.connectors.items()
         }
 
@@ -87,7 +99,14 @@ class ToolsDI:
     @cached_property
     def peer_agents(self) -> A2aPeerAgents:
         template: A2aConnector = self._configuration.connector.a2a(PEER_TEMPLATE)
-        return A2aPeerAgents(peer_connectors(template, self._peers, os.environ), self._logger)
+        return A2aPeerAgents(
+            peer_connectors(template, self._peers, os.environ), self._logger, self._peer_http
+        )
+
+    def _peer_http(self, connector: A2aConnector) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=float(connector.timeout), auth=AccessTokenAuth(self._tokens)
+        )
 
     def _peer_sources(self) -> list[ToolSource]:
         if not self._peers:
@@ -98,7 +117,7 @@ class ToolsDI:
         if not self.peer_agents.names:
             return []
         provider = DelegateTasksProvider(
-            self.peer_agents, self.peer_directory, LangGraphEventPublisher(), OtelDelegationMeter()
+            self.peer_agents, self.peer_directory, LangGraphEventPublisher(), self._delegations
         )
         return [ToolSource(PEER_SOURCE, provider)]
 

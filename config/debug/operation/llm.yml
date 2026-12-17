@@ -110,7 +110,6 @@ operation:
       max_context_tokens: 16384
       max_iterations: 20
       reasoning_effort: null
-  # ------------------------------------------- NVIDIA Models
   nemotron-3_5-super-vl-120b-a12b:
     name: nemotron-3_5-super-vl-120b-a12b
     connector: ${connector.nvidia_llm_provider}

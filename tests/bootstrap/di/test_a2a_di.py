@@ -10,16 +10,13 @@ from pycraftcore.authentication.model.no_auth import NoAuth
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from agent_runtime.adapter.inbound.a2a.task_retention import TaskRetention
-from agent_runtime.adapter.outbound.llm.enum.answer_delivery import AnswerDelivery
 from bootstrap.configuration.a2a_settings import A2aSettings
-from bootstrap.configuration.server_parameters import ServerParameters
 from bootstrap.di.a2a_di import A2aDI
 from bootstrap.di.storage_di import A2aTaskStorage
 from tests.support.agents import AGENT
+from tests.support.identity import server_parameters
 
-PARAMETERS = ServerParameters(
-    max_concurrent_streams=3, answer_delivery=AnswerDelivery.STREAM, storage_fallback=True
-)
+PARAMETERS = server_parameters()
 SETTINGS = A2aSettings(url="https://agent.example/a2a")
 
 

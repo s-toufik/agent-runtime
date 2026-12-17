@@ -8,6 +8,8 @@ import uvicorn
 from asgi_lifespan import LifespanManager
 from pycraftcore.web.asgi import ASGIApp, Receive, Scope, Send
 
+from tests.support.identity import SIGNED_IN
+
 
 @asynccontextmanager
 async def nothing() -> AsyncIterator[None]:
@@ -18,7 +20,9 @@ async def nothing() -> AsyncIterator[None]:
 async def http_client(app: ASGIApp) -> AsyncGenerator[httpx.AsyncClient]:
     async with LifespanManager(_state_copied_per_request(app)) as manager:
         transport = httpx.ASGITransport(app=manager.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=SIGNED_IN
+        ) as client:
             yield client
 
 
