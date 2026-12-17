@@ -1,34 +1,15 @@
 operation:
-  conversation_mongodb:
-    name: conversation_mongodb
+  conversation_postgresql:
+    name: conversation_postgresql
     type: database
-    connector: ${connector.mongodb}
-    database: agent_{agent}
-    collections:
-      checkpoints: checkpoints
-      writes: checkpoint_writes
+    connector: ${connector.postgresql}
+    database: ${oc.env:DATABASE_NAME,agent_runtime}
     ttl: ${oc.env:CONVERSATION_TTL,604800}
-
-  conversation_sqlite:
-    name: conversation_sqlite
-    type: database
-    connector: ${connector.sqlite}
-    database: ${oc.env:DB_SQLITE_CHECKPOINT_NAME}
-
   a2a_tasks_postgresql:
     name: a2a_tasks_postgresql
     type: database
     connector: ${connector.postgresql}
-    database: ${oc.env:DB_POSTGRES_A2A_NAME,agent_runtime}
-    collections:
-      tasks: tasks_{agent}
-    ttl: ${oc.env:A2A_TASK_TTL,604800}
-
-  a2a_tasks_sqlite:
-    name: a2a_tasks_sqlite
-    type: database
-    connector: ${connector.sqlite}
-    database: a2a_tasks
+    database: ${oc.env:DATABASE_NAME,agent_runtime}
     collections:
       tasks: tasks_{agent}
     ttl: ${oc.env:A2A_TASK_TTL,604800}

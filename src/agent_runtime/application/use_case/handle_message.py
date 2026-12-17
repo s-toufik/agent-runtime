@@ -1,10 +1,14 @@
 import asyncio
 import time
 import traceback
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import replace
 
 from pycraftcore.logger.port import Logger
 
+from agent_runtime.application.agent.activity_tracker import ActivityTracker
+from agent_runtime.application.conversation.transcript_log import TranscriptLog
 from agent_runtime.application.port.inbound.handle_message_port import (
     AGENT_UNAVAILABLE_MESSAGE,
     MODEL_REJECTED_MESSAGE,
@@ -13,6 +17,7 @@ from agent_runtime.application.port.inbound.handle_message_port import (
 from agent_runtime.application.port.outbound.model_registry import ModelRegistry
 from agent_runtime.application.port.outbound.turn_event_stream import TurnEventStream
 from agent_runtime.application.port.outbound.workflow_runner import WorkflowRunner
+from agent_runtime.domain.conversation.transcript import Exchange
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
 from agent_runtime.domain.exception.agent_unavailable_exception import (
     AgentUnavailableException,
@@ -25,13 +30,40 @@ from agent_runtime.domain.turn.turn_options import TurnOptions
 
 
 class HandleMessage:
-    def __init__(self, workflow: WorkflowRunner, models: ModelRegistry, logger: Logger) -> None:
+    def __init__(
+        self,
+        workflow: WorkflowRunner,
+        models: ModelRegistry,
+        activity: ActivityTracker,
+        transcripts: TranscriptLog,
+        logger: Logger,
+    ) -> None:
         self._workflow = workflow
         self._models = models
+        self._activity = activity
+        self._transcripts = transcripts
         self._logger = logger
 
     async def handle(self, request: AgentRequest, events: TurnEventStream) -> None:
-        started: float | int = time.monotonic()
+        started: float = time.monotonic()
+        exchange = self._transcripts.exchange(request)
+        with self._activity.turn():
+            try:
+                async with aclosing(self._turn_events(request, started)) as turn_events:
+                    async for event in turn_events:
+                        exchange = exchange.after(event)
+                        await events.publish(event)
+            except asyncio.CancelledError:
+                self._logger.warning(f"turn cancelled after {_elapsed(started)}")
+                exchange = exchange.interrupted()
+                raise
+            finally:
+                await self._keep(request, exchange)
+                await events.complete()
+
+    async def _turn_events(
+        self, request: AgentRequest, started: float
+    ) -> AsyncGenerator[TurnEvent]:
         try:
             model: str = self._models.model_for(request.model_name)
             turn = Turn(
@@ -43,32 +75,32 @@ class HandleMessage:
             async for event in self._workflow.run(request.request_id, turn):
                 if event.kind is TurnEventKind.FINISHED:
                     event = self._with_duration(event, started)
-                await events.publish(event)
-                if event.kind is TurnEventKind.FINISHED:
                     self._logger.info(
                         f"turn finished: {_outcome(event)}, {_summary(event, started)}"
                     )
-        except asyncio.CancelledError:
-            self._logger.warning(f"turn cancelled after {_elapsed(started)}")
-            raise
+                yield event
         except AgentUnavailableException as exception:
             self._logger.warning(f"agent unavailable: {exception}")
-            await events.publish(TurnEvent.failed(AGENT_UNAVAILABLE_MESSAGE))
+            yield TurnEvent.failed(AGENT_UNAVAILABLE_MESSAGE)
         except UnknownModelException as exception:
             self._logger.warning(f"unknown model: {exception}")
-            await events.publish(TurnEvent.failed(UNKNOWN_MODEL_MESSAGE.format(reason=exception)))
+            yield TurnEvent.failed(UNKNOWN_MODEL_MESSAGE.format(reason=exception))
         except ModelRejectedException as exception:
             trace: str = "".join(traceback.format_exception(exception))
             self._logger.error(f"model server rejected the request:\n{trace}")
-            await events.publish(TurnEvent.failed(MODEL_REJECTED_MESSAGE.format(reason=exception)))
+            yield TurnEvent.failed(MODEL_REJECTED_MESSAGE.format(reason=exception))
         except Exception as exception:
             trace: str = "".join(traceback.format_exception(exception))
             self._logger.error(f"unhandled agent error:\n{trace}")
-            await events.publish(TurnEvent.failed(trace))
-        finally:
-            await events.complete()
+            yield TurnEvent.failed(trace)
 
-    def _with_duration(self, event: TurnEvent, started: float | int) -> TurnEvent:
+    async def _keep(self, request: AgentRequest, exchange: Exchange) -> None:
+        try:
+            await self._transcripts.keep(request, exchange)
+        except Exception as exception:
+            self._logger.warning(f"transcript not kept: {exception}")
+
+    def _with_duration(self, event: TurnEvent, started: float) -> TurnEvent:
         try:
             return replace(event, duration_ms=int((time.monotonic() - started) * 1000))
         except Exception as exception:

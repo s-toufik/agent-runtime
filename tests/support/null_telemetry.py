@@ -7,8 +7,6 @@ from pycraftcore.telemetry.port import TelemetryTracer
 
 
 class NullTelemetryProvider:
-    """A TelemetryProvider that exports nothing and starts no OpenTelemetry SDK threads."""
-
     def __init__(
         self,
         service_name: str,

@@ -1,25 +1,21 @@
-from pathlib import Path
-
 import pytest
 
 REQUIRED: dict[str, str] = {
     "TOOLBOX_URL": "http://127.0.0.1:9/mcp",
-    "TOOLBOX_TOKEN": "test",
-    "DB_MONGO_CHECKPOINT_HOST": "localhost",
-    "DB_MONGO_CHECKPOINT_PORT": "27017",
-    "DB_MONGO_CHECKPOINT_USERNAME": "test",
-    "DB_MONGO_CHECKPOINT_PASSWORD": "test",
-    "DB_SQLITE_CHECKPOINT_NAME": "checkpoint",
-    "DB_POSTGRES_A2A_HOST": "",
-    "DB_POSTGRES_A2A_PORT": "5432",
-    "DB_POSTGRES_A2A_NAME": "agent_runtime",
-    "DB_POSTGRES_A2A_USERNAME": "test",
-    "DB_POSTGRES_A2A_PASSWORD": "test",
+    "DATABASE_HOST": "127.0.0.1",
+    "DATABASE_PORT": "9",
+    "DATABASE_NAME": "agent_runtime",
+    "DATABASE_USER": "test",
+    "DATABASE_PASSWORD": "test",
+    "OIDC_ISSUER": "https://sso.example.com/realms/example",
+    "OIDC_JWKS_URL": "https://sso.example.com/realms/example/certs",
+    "OIDC_TOKEN_URL": "https://sso.example.com/realms/example/token",
+    "OIDC_CLIENT_ID": "agent-assistant",
+    "OIDC_CLIENT_SECRET": "test",
     "HOMELAB_LLM_BASE_URL": "http://llm:8080/v1",
     "NVIDIA_LLM_BASE_URL": "https://integrate.api.nvidia.com/v1",
     "NVIDIA_LLM_API_KEY": "test",
-    "OTEL_HOST": "",
-    "OTEL_PORT": "4317",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "",
 }
 
 DEFAULTED: tuple[str, ...] = (
@@ -30,10 +26,14 @@ DEFAULTED: tuple[str, ...] = (
     "LOG_LEVEL",
     "WEB_BASE_PATH",
     "WEB_DOCS",
+    "APP_ROOT_PATH",
+    "APP_REQUIRED_ROLE",
+    "OIDC_AUDIENCE",
     "MAX_CONCURRENT_STREAMS",
     "AGENT_ANSWER_DELIVERY",
     "A2A_URL",
     "A2A_TASK_TTL",
+    "CONVERSATION_TTL",
     "HOMELAB_LLM_API_KEY",
     "MCP_REFRESH_INTERVAL",
     "MCP_RETRY_DELAY",
@@ -41,9 +41,8 @@ DEFAULTED: tuple[str, ...] = (
 )
 
 
-def apply_test_environment(monkeypatch: pytest.MonkeyPatch, sqlite_directory: Path) -> None:
+def apply_test_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in DEFAULTED:
         monkeypatch.delenv(key, raising=False)
     for key, value in REQUIRED.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setenv("DB_SQLITE_CHECKPOINT_HOST", str(sqlite_directory))
