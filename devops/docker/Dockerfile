@@ -11,7 +11,11 @@ RUN uv sync --no-dev --no-editable --frozen
 
 FROM python:3.14-slim
 
-RUN useradd --create-home --uid 1000 app
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --root-user-action=ignore pip \
+    && useradd --create-home --uid 1000 app
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
