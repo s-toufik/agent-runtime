@@ -29,7 +29,6 @@ class Action:
 
 
 def _short_arguments(call: ToolCall) -> str:
-    # Long values (code, file contents) say nothing a reader needs; names and paths do.
     return ", ".join(
         f"{name}={value!r}"
         for name, value in call.arguments.items()

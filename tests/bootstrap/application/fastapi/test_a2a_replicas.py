@@ -20,26 +20,23 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from agent_runtime.adapter.outbound.agent.a2a.a2a_peer_agents import A2aPeerAgents
 from agent_runtime.adapter.outbound.agent.a2a.peer_progress import peer_progress
 from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTurnEventStream
-from agent_runtime.adapter.outbound.llm.enum.answer_delivery import AnswerDelivery
 from agent_runtime.application.use_case.run_a2a_task import RunA2aTask
 from agent_runtime.domain.agent.peer_reply import PeerRequest
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
 from bootstrap.configuration.a2a_settings import A2aSettings
-from bootstrap.configuration.server_parameters import ServerParameters
 from bootstrap.di.a2a_di import A2aDI
 from bootstrap.di.storage_di import A2aTaskStorage
 from tests.bootstrap.application.fastapi.support import a2a_connector, fastapi_api
 from tests.support.a2a import Models, finished
 from tests.support.agents import AGENT
+from tests.support.identity import SIGNED_IN, server_parameters, signed
 from tests.support.web import running_server
 
 CONVERSATION = "0f6c2a8e-3b1d-4c55-9a77-2e4b8d1f6a90"
 CONTEXT = ServerCallContext()
-PARAMETERS = ServerParameters(
-    max_concurrent_streams=3, answer_delivery=AnswerDelivery.STREAM, storage_fallback=True
-)
+PARAMETERS = server_parameters()
 OPERATION = DatabaseOperation(
     name="a2a_tasks_sqlite",
     type=OperationType.database,
@@ -155,7 +152,7 @@ async def test_a_cancel_that_reaches_another_replica_stops_the_turn_where_it_run
             {"coding": a2a_connector(owner_url)},
             logger,
             http_client=lambda _: httpx.AsyncClient(
-                transport=Through(other_url, b'"CancelTask"'), timeout=5
+                transport=Through(other_url, b'"CancelTask"'), timeout=5, headers=SIGNED_IN
             ),
         )
         asking = await _asked(peers, owner)
@@ -175,10 +172,10 @@ async def test_a_task_followed_from_another_replica_streams_what_its_turn_publis
 ) -> None:
     owner, other = replicas
     async with running_server(owner.app) as owner_url, running_server(other.app) as other_url:
-        peers = A2aPeerAgents({"coding": a2a_connector(owner_url)}, logger)
+        peers = A2aPeerAgents({"coding": a2a_connector(owner_url)}, logger, signed)
         asking = await _asked(peers, owner)
         task_id = await owner.task_id()
-        async with httpx.AsyncClient(timeout=5) as http:
+        async with httpx.AsyncClient(timeout=5, headers=SIGNED_IN) as http:
             card = await A2ACardResolver(http, other_url).get_agent_card()
             client = await create_client(card, client_config=ClientConfig(httpx_client=http))
             reading = TaskReading()

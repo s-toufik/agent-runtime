@@ -45,8 +45,10 @@ from tests.agent_runtime.application.fakes import (
 )
 from tests.bootstrap.application.fastapi.support import a2a_connector, fastapi_api, peer_app
 from tests.support.a2a import HangingUseCase
+from tests.support.conversations import open_conversations
+from tests.support.identity import SIGNED_IN, signed
 from tests.support.web import running_server
-from tests.support.workflow import langgraph_runner
+from tests.support.workflow import handle_message, langgraph_runner
 
 BODY = {"message": "hi", "model_name": "m", "request_id": "r1"}
 DELEGATING = {**BODY, "message": "write hello.py", "auto_approve": True}
@@ -65,12 +67,17 @@ class NoModels:
 async def test_a_client_disconnect_cancels_the_turn_and_frees_its_slot(logger) -> None:
     use_case = HangingUseCase()
     controller = StreamAgentController(
-        use_case, QueueTurnEventStream, logger, max_concurrent_streams=1, heartbeat_seconds=None
+        use_case,
+        open_conversations(),
+        QueueTurnEventStream,
+        logger,
+        max_concurrent_streams=1,
+        heartbeat_seconds=None,
     )
     app = fastapi_api(logger, lambda: controller, NoModels)
 
     async with running_server(app) as base_url:
-        async with httpx.AsyncClient(base_url=base_url) as client:
+        async with httpx.AsyncClient(base_url=base_url, headers=SIGNED_IN) as client:
             async with client.stream("POST", "/v1/api2a", json=BODY) as response:
                 assert response.status_code == 200
                 await use_case.started.wait()
@@ -96,7 +103,7 @@ def _supervisor(peers: A2aPeerAgents, logger) -> HandleMessage:
         FinishStep(),
         SummarizeStep(FakeSummarizer(), FakeTokens(0), logger),
     ]
-    return HandleMessage(langgraph_runner(steps, logger, InMemorySaver()), FakeModels(), logger)
+    return handle_message(langgraph_runner(steps, logger, InMemorySaver()), FakeModels(), logger)
 
 
 async def _shown(response: httpx.Response, text: str) -> None:
@@ -108,12 +115,14 @@ async def _shown(response: httpx.Response, text: str) -> None:
 async def test_a_client_disconnect_stops_the_agents_the_turn_asked(logger) -> None:
     coding = HangingUseCase(WRITING)
     async with running_server(peer_app(logger, coding)) as coding_url:
-        peers = A2aPeerAgents({"coding": a2a_connector(coding_url)}, logger)
-        controller = StreamAgentController(_supervisor(peers, logger), QueueTurnEventStream, logger)
+        peers = A2aPeerAgents({"coding": a2a_connector(coding_url)}, logger, signed)
+        controller = StreamAgentController(
+            _supervisor(peers, logger), open_conversations(), QueueTurnEventStream, logger
+        )
         app = fastapi_api(logger, lambda: controller, NoModels)
 
         async with running_server(app) as base_url:
-            async with httpx.AsyncClient(base_url=base_url) as client:
+            async with httpx.AsyncClient(base_url=base_url, headers=SIGNED_IN) as client:
                 async with client.stream("POST", "/v1/api2a", json=DELEGATING) as response:
                     await asyncio.wait_for(_shown(response, "write_file"), timeout=5)
 

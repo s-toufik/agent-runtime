@@ -11,6 +11,7 @@ from agent_runtime.adapter.inbound.exception.server_at_capacity_exception import
 )
 from agent_runtime.adapter.inbound.web.stream.sse_presenter import SsePresenter
 from agent_runtime.application.port.inbound.handle_message_port import HandleMessagePort
+from agent_runtime.application.port.inbound.open_conversation_port import OpenConversationPort
 from agent_runtime.application.port.outbound.turn_event_stream import TurnEventStream
 from agent_runtime.application.turn.running_turn import RunningTurn
 from agent_runtime.domain.request.agent_request import AgentRequest
@@ -20,6 +21,7 @@ class StreamAgentController:
     def __init__(
         self,
         use_case: HandleMessagePort,
+        conversations: OpenConversationPort,
         stream_events: Callable[[], TurnEventStream],
         logger: Logger,
         max_concurrent_streams: int = 200,
@@ -27,6 +29,7 @@ class StreamAgentController:
         heartbeat_seconds: float | None = 15.0,
     ) -> None:
         self._use_case = use_case
+        self._conversations = conversations
         self._stream_events = stream_events
         self._logger = logger
         self._admission = asyncio.Semaphore(max_concurrent_streams)
@@ -36,6 +39,9 @@ class StreamAgentController:
     async def execute(self, request: AgentRequest) -> AsyncGenerator[bytes]:
         if request.request_id:
             request_id_context.set(request.request_id)
+
+        if request.owner is not None:
+            await self._conversations.handle(request.request_id, request.owner)
 
         if self._admission.locked():
             self._logger.warning("rejected: server at capacity")

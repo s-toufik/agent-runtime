@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from functools import cached_property
 
 from pycraftcore.application_configuration import ApplicationConfiguration
@@ -25,7 +24,6 @@ class BaseDI:
         self._settings = settings
         self._clients: list[AsyncHttpFactory] = []
         self._repositories: list[AsyncRepositoryFactory] = []
-        self._telemetry_log_handler: logging.Handler | None = None
 
     @cached_property
     def _configuration(self) -> ApplicationConfiguration:
@@ -47,12 +45,8 @@ class BaseDI:
         provider = OpenTelemetryProvider(
             service_name=self._settings.service_name,
             environment=self._configuration.env,
-            otlp_endpoint=f"{connector.host}:{connector.port}"
-            if all([connector.host, connector.port])
-            else None,
+            otlp_endpoint=connector.endpoint,
         )
-        self._telemetry_log_handler = provider.log_handler()
-        logging.getLogger().addHandler(self._telemetry_log_handler)
         register_meters(provider)
         return provider
 
@@ -83,6 +77,4 @@ class BaseDI:
     async def _shutdown_telemetry(self) -> None:
         provider = self.__dict__.pop("_telemetry_provider", None)
         if provider is not None:
-            if self._telemetry_log_handler is not None:
-                logging.getLogger().removeHandler(self._telemetry_log_handler)
             await asyncio.to_thread(provider.shutdown)

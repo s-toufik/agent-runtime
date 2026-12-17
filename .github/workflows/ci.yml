@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: s-toufik/ci-workflows/.github/workflows/python.yml@v1
+
+  release:
+    needs: check
+    if: github.ref_type == 'tag'
+    uses: s-toufik/ci-workflows/.github/workflows/release.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      app-chart-version: 1.0.0
+    secrets:
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

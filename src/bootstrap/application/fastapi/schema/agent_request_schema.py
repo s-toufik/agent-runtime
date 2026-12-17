@@ -9,10 +9,11 @@ class AgentRequestSchema(BaseModel):
     request_id: str
     auto_approve: bool = False
 
-    def to_domain(self) -> AgentRequest:
+    def to_domain(self, owner: str) -> AgentRequest:
         return AgentRequest(
             message=self.message,
             model_name=self.model_name,
             request_id=self.request_id,
             auto_approve=self.auto_approve,
+            owner=owner,
         )

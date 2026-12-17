@@ -1,37 +1,14 @@
 connector:
-  mongodb:
-    name: mongodb
-    type: database
-    engine: mongodb
-    host: ${oc.env:DB_MONGO_CHECKPOINT_HOST}
-    port: ${oc.env:DB_MONGO_CHECKPOINT_PORT}
-    timeout: 3
-    auth:
-      type: basic
-      username: ${oc.env:DB_MONGO_CHECKPOINT_USERNAME}
-      password: ${oc.env:DB_MONGO_CHECKPOINT_PASSWORD}
-
-  sqlite:
-    name: sqlite
-    type: database
-    engine: sqlite
-    host: ${oc.env:DB_SQLITE_CHECKPOINT_HOST}
-    port: 0
-    pool:
-      max: 5
-    auth:
-      type: none
-
   postgresql:
     name: postgresql
     type: database
     engine: postgresql
-    host: ${oc.env:DB_POSTGRES_A2A_HOST,""}
-    port: ${oc.env:DB_POSTGRES_A2A_PORT,5432}
+    host: ${oc.env:DATABASE_HOST,localhost}
+    port: ${oc.env:DATABASE_PORT,5432}
     timeout: 5
     pool:
       max: 5
     auth:
       type: basic
-      username: ${oc.env:DB_POSTGRES_A2A_USERNAME,""}
-      password: ${oc.env:DB_POSTGRES_A2A_PASSWORD,""}
+      username: ${oc.env:DATABASE_USER,""}
+      password: ${oc.env:DATABASE_PASSWORD,""}

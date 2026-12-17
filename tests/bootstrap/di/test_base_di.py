@@ -141,7 +141,7 @@ def test_the_server_defaults_to_the_root_without_docs_and_info_logs(monkeypatch)
     assert di._configuration.log is LogLevel.INFO
     assert di._server.base_path == ""
     assert di._server.docs is False
-    assert di._server.cors_origins == ["*"]
+    assert di._server.cors_origins == []
 
 
 def test_each_agent_sends_its_telemetry_under_its_own_service_name() -> None:
