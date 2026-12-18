@@ -23,7 +23,7 @@ jobs:
       packages: write
       id-token: write
     with:
-      app-chart-version: 1.0.0
+      app-chart-version: 1.0.1
     secrets:
       RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
