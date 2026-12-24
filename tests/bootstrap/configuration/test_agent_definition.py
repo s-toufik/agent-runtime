@@ -67,12 +67,11 @@ def test_every_agent_of_the_repository_says_whether_it_screens_its_plans(name) -
     assert "guardrail:" in text
 
 
-def test_an_agent_may_fix_its_model_and_otherwise_takes_the_requested_one(tmp_path) -> None:
-    write(tmp_path / "chat" / "agent.yml", agent_yml())
+def test_an_agent_cannot_name_a_model_the_gateway_chooses_them(tmp_path) -> None:
     write(tmp_path / "talk" / "agent.yml", agent_yml(name="talk", model="nvidia/some-model"))
 
-    assert LoadAgentDefinition(tmp_path, "chat")().model is None
-    assert LoadAgentDefinition(tmp_path, "talk")().model == "nvidia/some-model"
+    with pytest.raises(ValidationError):
+        LoadAgentDefinition(tmp_path, "talk")()
 
 
 def test_the_supervisor_answers_directly_or_plans_for_the_other_agents() -> None:

@@ -12,7 +12,6 @@ from a2a.types.a2a_pb2 import (
 from a2a.utils.constants import PROTOCOL_VERSION_CURRENT, TransportProtocol
 
 from agent_runtime.adapter.inbound.a2a.turn_options_extension import turn_options_extension
-from agent_runtime.domain.a2a.turn_options import TurnOptions
 from agent_runtime.domain.agent.agent import Agent
 
 INPUT_MODES: tuple[str, ...] = ("text/plain",)
@@ -47,10 +46,10 @@ def agent_card(agent: Agent, version: str, url: str = "") -> AgentCard:
     )
 
 
-def served_card(card: AgentCard, endpoint: str, options: TurnOptions) -> dict[str, Any]:
+def served_card(card: AgentCard, endpoint: str) -> dict[str, Any]:
     served = AgentCard()
     served.CopyFrom(card)
     if not served.supported_interfaces[0].url:
         served.supported_interfaces[0].url = endpoint
-    served.capabilities.extensions.append(turn_options_extension(options))
+    served.capabilities.extensions.append(turn_options_extension())
     return agent_card_to_dict(served)

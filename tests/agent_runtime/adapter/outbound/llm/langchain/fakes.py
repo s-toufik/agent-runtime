@@ -5,8 +5,6 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
-
 
 class FakeLLM:
     def __init__(self, replies: list[Any] | None = None, parsed: list[Any] | None = None) -> None:
@@ -63,10 +61,10 @@ class _Structured:
 class FakeChatModels:
     def __init__(self, llm: FakeLLM) -> None:
         self.llm = llm
-        self.requested: list[tuple[AgentRole, str]] = []
+        self.requested: list[str] = []
 
-    def for_role(self, role: AgentRole, model: str) -> Any:
-        self.requested.append((role, model))
+    def for_model(self, model: str) -> Any:
+        self.requested.append(model)
         return self.llm
 
 

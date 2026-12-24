@@ -136,7 +136,7 @@ async def test_boot_builds_the_stream_controller_and_becomes_ready(
     assert isinstance(container.stream_agent_controller, StreamAgentController)
     assert isinstance(container.a2a_task_store, VersionedTaskStore)
     assert isinstance(container.a2a_event_stream, TaskEventStream)
-    assert (await container.list_models.handle()).models
+    assert container._llm.turn_defaults.model == "default"
     assert {task.get_name() for task in container._background} == {
         "mcp-tool-refresher",
         "a2a-task-retention",

@@ -1,13 +1,11 @@
 import asyncio
 
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
-from agent_runtime.domain.llm_model.model_listing import ModelListing, SelectableModel
 from agent_runtime.domain.request.agent_request import AgentRequest
 from agent_runtime.domain.turn.answer import Answer
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.token_usage import TokenUsage
 from agent_runtime.domain.workflow.step import Step
-from tests.agent_runtime.application.fakes import LISTING
 
 
 def finished(text: str, outcome: Outcome = Outcome.ANSWERED, resumable: bool = False) -> TurnEvent:
@@ -76,20 +74,3 @@ class SlowToStopUseCase:
             self.interrupted = True
             raise
         self.cleaned_up.set()
-
-
-class Models:
-    def __init__(self, listing: ModelListing = LISTING) -> None:
-        self._listing = listing
-
-    async def handle(self):
-        return self._listing
-
-
-def listing_of(*names: str) -> ModelListing:
-    return ModelListing(
-        models=tuple(
-            SelectableModel(name, context_tokens=8_000, max_output_tokens=1_000, thinking=False)
-            for name in names
-        )
-    )

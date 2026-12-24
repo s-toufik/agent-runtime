@@ -9,7 +9,6 @@ from agent_runtime.adapter.outbound.llm.langchain.prompts.summary import (
     summary_request,
     summary_system_prompt,
 )
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
 from agent_runtime.domain.conversation.message import Message
 from agent_runtime.domain.turn.turn import Turn
 
@@ -26,5 +25,5 @@ class LangChainSummarizer:
             HumanMessage(content=summary_request(summary, render(from_history(messages)))),
         ]
         self._logger.debug("Calling the summary model")
-        reply = await invoke(self._models.for_role(AgentRole.SUMMARY, turn.model), prompt)
+        reply = await invoke(self._models.for_model(turn.model), prompt)
         return str(reply.content).strip()

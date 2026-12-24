@@ -21,17 +21,17 @@ from agent_runtime.adapter.inbound.a2a.turn_options_extension import (
 from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTurnEventStream
 from agent_runtime.application.use_case.run_a2a_task import RunA2aTask
 from tests.bootstrap.application.fastapi.support import a2a_handler, fastapi_api
-from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, Models, ScriptedUseCase
+from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, ScriptedUseCase
 from tests.support.web import http_client
 
 VERSION = {"A2A-Version": "1.0"}
 
 
 def _app(logger, handle_message, max_concurrent_turns: int = 200):
-    run_task = RunA2aTask(handle_message, QueueTurnEventStream, Models())
+    run_task = RunA2aTask(handle_message, QueueTurnEventStream)
     executor = A2aAgentExecutor(lambda: run_task, logger, max_concurrent_turns=max_concurrent_turns)
     handler = a2a_handler(executor)
-    return fastapi_api(logger, lambda: None, Models, a2a=handler)
+    return fastapi_api(logger, lambda: None, a2a=handler)
 
 
 def _call(method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -85,7 +85,7 @@ async def test_the_agent_card_is_served_at_the_well_known_path(logger) -> None:
     assert card["supportedInterfaces"][0]["url"] == "http://test/a2a"
     [extension] = card["capabilities"]["extensions"]
     assert extension["uri"] == TURN_OPTIONS_URI
-    assert extension["params"] == {"models": ["m"], "defaultModel": "m"}
+    assert "params" not in extension
 
 
 async def test_a_message_is_answered_as_a_completed_task_in_its_conversation(logger) -> None:

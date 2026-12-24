@@ -23,16 +23,12 @@ from agent_runtime.adapter.inbound.web.stream.stream_agent_controller import (
 from agent_runtime.application.port.inbound.delete_conversation_port import (
     DeleteConversationPort,
 )
-from agent_runtime.application.port.inbound.describe_a2a_options_port import (
-    DescribeA2aOptionsPort,
-)
 from agent_runtime.application.port.inbound.get_activity_port import GetActivityPort
 from agent_runtime.application.port.inbound.get_conversation_port import GetConversationPort
 from agent_runtime.application.port.inbound.list_agents_port import ListAgentsPort
 from agent_runtime.application.port.inbound.list_conversations_port import (
     ListConversationsPort,
 )
-from agent_runtime.application.port.inbound.list_models_port import ListModelsPort
 from agent_runtime.domain.agent.agent_routes import AgentRoutes
 from agent_runtime.domain.exception.conversation_not_found_exception import (
     ConversationNotFoundException,
@@ -49,7 +45,6 @@ def create_fastapi_api(
     *,
     lifespan: Callable[[], AbstractAsyncContextManager[None]],
     agent: Callable[[], StreamAgentController],
-    models: Callable[[], ListModelsPort],
     agents: Callable[[], ListAgentsPort],
     activity: Callable[[], GetActivityPort],
     conversations: Callable[[], ListConversationsPort],
@@ -57,7 +52,6 @@ def create_fastapi_api(
     forget_conversation: Callable[[], DeleteConversationPort],
     a2a_handler: RequestHandler,
     agent_card: AgentCard,
-    a2a_options: Callable[[], DescribeA2aOptionsPort],
     routes: AgentRoutes,
     verifier: TokenVerifier,
     required_role: str | None,
@@ -67,9 +61,9 @@ def create_fastapi_api(
     app: FastAPI = create_app(
         api,
         routes=[
-            agent_router(agent, models, agents, activity, routes),
+            agent_router(agent, agents, activity, routes),
             conversation_router(conversations, conversation, forget_conversation),
-            a2a_card_router(agent_card, a2a_options, routes.a2a),
+            a2a_card_router(agent_card, routes.a2a),
             actuator_router(actuator),
         ],
         lifespan=lambda: _logging_routes(lifespan, app, logger),

@@ -12,9 +12,7 @@ from agent_runtime.application.conversation.transcript_log import TranscriptLog
 from agent_runtime.application.port.inbound.handle_message_port import (
     AGENT_UNAVAILABLE_MESSAGE,
     MODEL_REJECTED_MESSAGE,
-    UNKNOWN_MODEL_MESSAGE,
 )
-from agent_runtime.application.port.outbound.model_registry import ModelRegistry
 from agent_runtime.application.port.outbound.turn_event_stream import TurnEventStream
 from agent_runtime.application.port.outbound.workflow_runner import WorkflowRunner
 from agent_runtime.domain.conversation.transcript import Exchange
@@ -23,9 +21,9 @@ from agent_runtime.domain.exception.agent_unavailable_exception import (
     AgentUnavailableException,
 )
 from agent_runtime.domain.exception.model_rejected_exception import ModelRejectedException
-from agent_runtime.domain.exception.unknown_model_exception import UnknownModelException
 from agent_runtime.domain.request.agent_request import AgentRequest
 from agent_runtime.domain.turn.turn import Turn
+from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from agent_runtime.domain.turn.turn_options import TurnOptions
 
 
@@ -33,13 +31,13 @@ class HandleMessage:
     def __init__(
         self,
         workflow: WorkflowRunner,
-        models: ModelRegistry,
+        defaults: TurnDefaults,
         activity: ActivityTracker,
         transcripts: TranscriptLog,
         logger: Logger,
     ) -> None:
         self._workflow = workflow
-        self._models = models
+        self._defaults = defaults
         self._activity = activity
         self._transcripts = transcripts
         self._logger = logger
@@ -65,11 +63,10 @@ class HandleMessage:
         self, request: AgentRequest, started: float
     ) -> AsyncGenerator[TurnEvent]:
         try:
-            model: str = self._models.model_for(request.model_name)
             turn = Turn(
                 request=request.message,
-                model=model,
-                settings=self._models.turn_settings(model),
+                model=self._defaults.model_for(request.model_name),
+                settings=self._defaults.settings,
                 options=TurnOptions(auto_approve=request.auto_approve),
             )
             async for event in self._workflow.run(request.request_id, turn):
@@ -82,9 +79,6 @@ class HandleMessage:
         except AgentUnavailableException as exception:
             self._logger.warning(f"agent unavailable: {exception}")
             yield TurnEvent.failed(AGENT_UNAVAILABLE_MESSAGE)
-        except UnknownModelException as exception:
-            self._logger.warning(f"unknown model: {exception}")
-            yield TurnEvent.failed(UNKNOWN_MODEL_MESSAGE.format(reason=exception))
         except ModelRejectedException as exception:
             trace: str = "".join(traceback.format_exception(exception))
             self._logger.error(f"model server rejected the request:\n{trace}")

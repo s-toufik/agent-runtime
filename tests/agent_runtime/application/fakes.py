@@ -7,8 +7,6 @@ from agent_runtime.domain.agent.peer_agent import PeerAgent
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.conversation.message import Message
 from agent_runtime.domain.event.turn_event import TurnEvent
-from agent_runtime.domain.exception.unknown_model_exception import UnknownModelException
-from agent_runtime.domain.llm_model.model_listing import ModelListing, SelectableModel
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_context import ToolContext
 from agent_runtime.domain.tool.tool_result import ToolResult
@@ -16,6 +14,7 @@ from agent_runtime.domain.tool.tool_specification import ToolSpecification
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
 from agent_runtime.domain.turn.turn import Turn
+from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 from agent_runtime.domain.turn.understanding import Understanding
 from agent_runtime.domain.turn.verdict import Verdict
@@ -121,26 +120,8 @@ class EchoExecutor:
         return ToolResult(call.id, call.name, f"{call.name}:{call.arguments.get('text', '')}")
 
 
-LISTING = ModelListing(
-    models=(SelectableModel("m", context_tokens=8_000, max_output_tokens=1_000, thinking=False),),
-    pinned_steps={Step.UNDERSTAND: "small"},
-)
-
-
-class FakeModels:
-    def __init__(self, settings: TurnSettings | None = None) -> None:
-        self._settings = settings or TurnSettings()
-
-    def model_for(self, requested: str) -> str:
-        return requested
-
-    def turn_settings(self, model: str) -> TurnSettings:
-        if model == "unknown":
-            raise UnknownModelException(f"Unknown model '{model}'")
-        return self._settings
-
-    def listing(self) -> ModelListing:
-        return LISTING
+def turn_defaults(settings: TurnSettings | None = None) -> TurnDefaults:
+    return TurnDefaults("m", settings or TurnSettings())
 
 
 class ListEventStream:

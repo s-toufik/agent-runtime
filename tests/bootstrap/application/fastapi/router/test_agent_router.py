@@ -15,10 +15,8 @@ from agent_runtime.application.agent.peer_directory import PeerDirectory
 from agent_runtime.application.use_case.list_agents import ListAgents
 from agent_runtime.domain.agent.agent_routes import AgentRoutes
 from agent_runtime.domain.agent.peer_agent import PeerAgent
-from agent_runtime.domain.llm_model.model_listing import ModelListing
 from agent_runtime.domain.request.agent_request import AgentRequest
-from bootstrap.application.fastapi.router.agent_router import MODELS_PATH
-from tests.agent_runtime.application.fakes import LISTING
+from bootstrap.application.fastapi.router.agent_router import AGENTS_PATH
 from tests.bootstrap.application.fastapi.support import fastapi_api
 from tests.support.agents import AGENT
 from tests.support.identity import ROLE, SIGNED_IN, AcceptingTokens
@@ -43,13 +41,8 @@ class FakeAgent:
         return frames()
 
 
-class FakeModels:
-    async def handle(self) -> ModelListing:
-        return LISTING
-
-
 def app_with(logger, agent: FakeAgent):
-    return fastapi_api(logger, lambda: cast(StreamAgentController, agent), FakeModels)
+    return fastapi_api(logger, lambda: cast(StreamAgentController, agent))
 
 
 async def test_a_message_is_handed_to_the_agent_and_its_frames_are_streamed(logger) -> None:
@@ -85,23 +78,10 @@ async def test_a_full_server_answers_503_with_a_detail(logger) -> None:
     assert response.json() == {"detail": "Server is at capacity, please retry."}
 
 
-async def test_the_models_are_listed_with_their_pinned_steps(logger) -> None:
-    async with http_client(app_with(logger, FakeAgent())) as client:
-        response = await client.get("/v1/models")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "models": [
-            {"name": "m", "context_tokens": 8_000, "max_output_tokens": 1_000, "thinking": False}
-        ],
-        "pinned_steps": {"understand": "small"},
-    }
-
-
 async def test_the_agent_s_routes_decide_where_api2a_and_a2a_are_served(logger) -> None:
     agent = FakeAgent()
     routes = AgentRoutes(a2a="/agents/chat/a2a", api2a="/agents/chat/api2a")
-    app = fastapi_api(logger, lambda: cast(StreamAgentController, agent), FakeModels, routes=routes)
+    app = fastapi_api(logger, lambda: cast(StreamAgentController, agent), routes=routes)
 
     async with http_client(app) as client:
         streamed = await client.post("/agents/chat/api2a", json=BODY)
@@ -118,7 +98,7 @@ async def test_the_agents_route_lists_the_agent_and_its_reachable_peers(logger) 
     directory.replace([PeerAgent("chat", "the conversation agent")])
     agents = ListAgents(AGENT, directory)
     app = fastapi_api(
-        logger, lambda: cast(StreamAgentController, FakeAgent()), FakeModels, agents=lambda: agents
+        logger, lambda: cast(StreamAgentController, FakeAgent()), agents=lambda: agents
     )
 
     async with http_client(app) as client:
@@ -129,29 +109,28 @@ async def test_the_agents_route_lists_the_agent_and_its_reachable_peers(logger) 
 
 
 async def test_the_api_needs_a_bearer_token_but_the_agent_card_does_not(logger) -> None:
-    app = fastapi_api(logger, lambda: cast(StreamAgentController, None), FakeModels)
+    app = fastapi_api(logger, lambda: cast(StreamAgentController, None))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as anonymous:
-        models = await anonymous.get(MODELS_PATH)
+        agents = await anonymous.get(AGENTS_PATH)
         task = await anonymous.post(AgentRoutes().a2a, json={})
         card = await anonymous.get(AGENT_CARD_WELL_KNOWN_PATH)
 
-    assert (models.status_code, task.status_code, card.status_code) == (401, 401, 200)
+    assert (agents.status_code, task.status_code, card.status_code) == (401, 401, 200)
 
 
 async def test_a_token_without_the_agent_s_role_is_refused(logger) -> None:
     app = fastapi_api(
         logger,
         lambda: cast(StreamAgentController, None),
-        FakeModels,
         verifier=AcceptingTokens(frozenset({"agent:other"})),
         required_role=ROLE,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test", headers=SIGNED_IN
     ) as client:
-        refused = await client.get(MODELS_PATH)
+        refused = await client.get(AGENTS_PATH)
 
     assert refused.status_code == 403
 
@@ -162,9 +141,7 @@ async def test_the_activity_shows_running_turns_and_tasks_handed_to_peers(logger
     tracker.started("observation")
     tracker.started("kitchen")
     tracker.ended("kitchen")
-    app = fastapi_api(
-        logger, lambda: cast(StreamAgentController, FakeAgent()), FakeModels, activity=tracker
-    )
+    app = fastapi_api(logger, lambda: cast(StreamAgentController, FakeAgent()), activity=tracker)
 
     async with http_client(app) as client:
         with tracker.turn():

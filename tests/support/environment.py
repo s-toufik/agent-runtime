@@ -12,9 +12,7 @@ REQUIRED: dict[str, str] = {
     "OIDC_TOKEN_URL": "https://sso.example.com/realms/example/token",
     "OIDC_CLIENT_ID": "agent-assistant",
     "OIDC_CLIENT_SECRET": "test",
-    "HOMELAB_LLM_BASE_URL": "http://llm:8080/v1",
-    "NVIDIA_LLM_BASE_URL": "https://integrate.api.nvidia.com/v1",
-    "NVIDIA_LLM_API_KEY": "test",
+    "LLM_GATEWAY_URL": "http://llm-gateway:4000/v1",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "",
 }
 
@@ -34,7 +32,7 @@ DEFAULTED: tuple[str, ...] = (
     "A2A_URL",
     "A2A_TASK_TTL",
     "CONVERSATION_TTL",
-    "HOMELAB_LLM_API_KEY",
+    "LLM_GATEWAY_API_KEY",
     "MCP_REFRESH_INTERVAL",
     "MCP_RETRY_DELAY",
     "MCP_MAX_RETRY_DELAY",

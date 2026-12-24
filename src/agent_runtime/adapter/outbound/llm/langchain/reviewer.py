@@ -9,7 +9,6 @@ from agent_runtime.adapter.outbound.llm.langchain.prompts.review import (
     reflection_request,
     reflection_system_prompt,
 )
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.conversation.message import Speaker
 from agent_runtime.domain.turn.turn import Turn
@@ -64,7 +63,7 @@ class LangChainReviewer:
             ),
         ]
         self._logger.debug("Calling the reflection model")
-        model = self._models.for_role(AgentRole.REFLECTION, turn.model)
+        model = self._models.for_model(turn.model)
         verdict = await invoke_structured(model, VerdictDto, messages)
         return verdict.to_domain() if verdict else None
 

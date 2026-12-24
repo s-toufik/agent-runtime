@@ -14,7 +14,6 @@ from agent_runtime.adapter.outbound.llm.langchain.prompts.act import (
 )
 from agent_runtime.adapter.outbound.llm.langchain.prompts.prompt_book import PromptBook
 from agent_runtime.adapter.outbound.llm.langchain.reply.reply_reader import ReplyReader
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
 from agent_runtime.domain.agent.peer_agent import PeerAgent
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
@@ -70,7 +69,7 @@ class LangChainActor:
         settings = turn.settings
         budget: int = input_budget(settings.context_tokens, settings.output_tokens, bound)
         messages = self._window.build(system, conversation, budget, tail)
-        model = self._models.for_role(AgentRole.ACT, turn.model)
+        model = self._models.for_model(turn.model)
         self._logger.debug(f"Calling the act model (step {turn.steps_taken + 1})")
         if progress is None:
             reader = self._final_reply if turn.is_plain_direct_answer else self._reply
