@@ -5,6 +5,7 @@ from a2a.types.a2a_pb2 import TaskState as SdkTaskState
 from agent_runtime.adapter.inbound.turn_status import step_status
 from agent_runtime.domain.a2a.task_state import TaskState
 from agent_runtime.domain.a2a.task_update import TaskUpdate
+from agent_runtime.domain.a2a.turn_report import ANSWERED_BY_KEY
 from agent_runtime.domain.event.progress import PROGRESS_KEY
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
 from agent_runtime.domain.turn.outcome import Outcome
@@ -80,6 +81,8 @@ def _metadata(event: TurnEvent | None) -> dict[str, str] | None:
         fields["outcome"] = str(event.answer.outcome)
     if event.model:
         fields["model"] = event.model
+    if not event.answered_by.is_empty:
+        fields[ANSWERED_BY_KEY] = ", ".join(event.answered_by.models)
     if event.usage is not None:
         fields["inputTokens"] = str(event.usage.input_tokens)
         fields["outputTokens"] = str(event.usage.output_tokens)

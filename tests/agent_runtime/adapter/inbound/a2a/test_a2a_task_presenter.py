@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -13,6 +14,7 @@ from agent_runtime.adapter.inbound.a2a.a2a_task_presenter import (
 )
 from agent_runtime.domain.a2a.task_update import TaskUpdate
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.workflow.step import Step
 from tests.support.a2a import finished
@@ -106,3 +108,14 @@ async def test_progress_travels_as_working_status_metadata_without_a_message() -
     assert not event.status.HasField("message")
     metadata = json_format.MessageToDict(event.metadata)
     assert Progress.from_json(metadata[PROGRESS_KEY]) == progress
+
+
+async def test_the_models_that_answered_travel_in_the_completed_status() -> None:
+    event = replace(
+        finished("42"), answered_by=AnsweredBy(("groq/gpt-oss-20b", "nvidia/lightning"))
+    )
+
+    _, status = await _present(TaskUpdate.after(event))
+
+    metadata = json_format.MessageToDict(status.metadata)
+    assert metadata["answeredBy"] == "groq/gpt-oss-20b, nvidia/lightning"
