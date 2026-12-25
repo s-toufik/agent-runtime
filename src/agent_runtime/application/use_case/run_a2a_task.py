@@ -19,7 +19,11 @@ class RunA2aTask:
 
     async def run(self, request: A2aTaskRequest) -> AsyncGenerator[TaskUpdate]:
         message = AgentRequest(
-            request.text, request.model_name, request.context_id, request.auto_approve
+            request.text,
+            request.model_name,
+            request.context_id,
+            request.auto_approve,
+            thinking=request.thinking,
         )
         events: TurnEventStream = self._stream_events()
         turn = RunningTurn.start(self._handle_message, message, events)

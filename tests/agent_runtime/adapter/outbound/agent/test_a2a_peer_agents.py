@@ -14,6 +14,8 @@ from agent_runtime.domain.agent.peer_reply import PeerOutcome, PeerRequest
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
+from agent_runtime.domain.turn.model_choice import ModelChoice
+from agent_runtime.domain.turn.thinking import Thinking
 from tests.bootstrap.application.fastapi.support import (
     a2a_connector,
     a2a_executor,
@@ -29,7 +31,7 @@ A2A_ID_SIZE = 36
 WRITING = TurnEvent.progressed(
     Progress.tool_started(ToolCall("c1", "write_file", {"path": "hello.py"}))
 )
-HELLO = PeerRequest("coding", "hello world", CONVERSATION, "m")
+HELLO = PeerRequest("coding", "hello world", CONVERSATION, ModelChoice("m"))
 
 
 def _peers(logger, app) -> A2aPeerAgents:
@@ -54,19 +56,22 @@ async def test_a_peer_is_described_from_its_card(logger) -> None:
     await peers.close()
 
 
-async def test_a_peer_answers_auto_approved_with_the_model_in_its_own_part_of_the_conversation(
+async def test_a_peer_answers_auto_approved_with_the_model_and_thinking_in_its_own_part(
     logger,
 ) -> None:
     handle_message = ScriptedUseCase(ANSWERED)
     peers = _peers(logger, peer_app(logger, handle_message))
 
-    reply = await peers.ask(PeerRequest("chat", "meaning?", CONVERSATION, "m"))
+    reply = await peers.ask(
+        PeerRequest("chat", "meaning?", CONVERSATION, ModelChoice("m", Thinking.HIGH))
+    )
 
     assert (reply.outcome, reply.text) == (PeerOutcome.ANSWERED, "42")
     [request] = handle_message.requests
     assert request.message == "meaning?"
     assert request.auto_approve is True
     assert request.model_name == "m"
+    assert request.thinking is Thinking.HIGH
     assert request.request_id == peer_context(CONVERSATION, "chat")
     await peers.close()
 
@@ -85,7 +90,7 @@ def test_each_peer_has_its_own_part_of_the_conversation_within_the_a2a_id_size()
 async def test_a_peer_that_waits_for_input_says_what_it_waits_for(logger) -> None:
     peers = _peers(logger, peer_app(logger, ScriptedUseCase(PLANNED)))
 
-    reply = await peers.ask(PeerRequest("chat", "do it", CONVERSATION, "m"))
+    reply = await peers.ask(PeerRequest("chat", "do it", CONVERSATION, ModelChoice("m")))
 
     assert reply.outcome is PeerOutcome.NEEDS_INPUT
     assert "### Plan" in reply.text
@@ -101,7 +106,7 @@ async def test_a_peer_that_cannot_be_reached_is_reported_not_raised(logger) -> N
 
     peers = A2aPeerAgents({"chat": a2a_connector()}, logger, http_client=refused)
 
-    reply = await peers.ask(PeerRequest("chat", "hello", CONVERSATION, "m"))
+    reply = await peers.ask(PeerRequest("chat", "hello", CONVERSATION, ModelChoice("m")))
 
     assert reply.outcome is PeerOutcome.UNREACHABLE
     assert logger.messages("warning")
@@ -136,7 +141,9 @@ async def test_what_a_peer_does_arrives_while_it_works_and_its_answer_at_the_end
     async def listen(progress: Progress) -> None:
         heard.append(progress)
 
-    reply = await peers.ask(PeerRequest("chat", "caddy logs?", CONVERSATION, "m"), listen)
+    reply = await peers.ask(
+        PeerRequest("chat", "caddy logs?", CONVERSATION, ModelChoice("m")), listen
+    )
 
     assert heard == working
     assert (reply.outcome, reply.text) == (PeerOutcome.ANSWERED, "caddy is fine")

@@ -18,6 +18,7 @@ from agent_runtime.adapter.outbound.tool.mcp.mcp_tool_provider import McpToolPro
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_context import ToolContext
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from tests.support.mcp_test_server import build_mcp_asgi_app, build_mcp_server
 from tests.support.tracing import is_child_of
 
@@ -26,7 +27,7 @@ class Rows(BaseModel):
     rows: list[dict[str, int]]
 
 
-CONTEXT = ToolContext(conversation="conversation-1", model="m")
+CONTEXT = ToolContext(conversation="conversation-1", model=ModelChoice("m"))
 
 
 def _free_port() -> int:

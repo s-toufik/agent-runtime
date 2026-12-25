@@ -25,6 +25,7 @@ from agent_runtime.domain.agent.peer_reply import PeerRequest
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from bootstrap.configuration.a2a_settings import A2aSettings
 from bootstrap.di.a2a_di import A2aDI
 from bootstrap.di.storage_di import A2aTaskStorage
@@ -138,7 +139,9 @@ async def replicas(tmp_path, logger) -> AsyncIterator[tuple[Replica, Replica]]:
 
 
 async def _asked(peers: A2aPeerAgents, owner: Replica) -> asyncio.Task:
-    asking = asyncio.create_task(peers.ask(PeerRequest("coding", "work", CONVERSATION, "m")))
+    asking = asyncio.create_task(
+        peers.ask(PeerRequest("coding", "work", CONVERSATION, ModelChoice("m")))
+    )
     await asyncio.wait_for(owner.work.started.wait(), 5)
     return asking
 

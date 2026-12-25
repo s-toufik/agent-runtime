@@ -7,6 +7,7 @@ from agent_runtime.domain.turn.answer import Answer
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.feedback import Feedback
 from agent_runtime.domain.turn.intent import Intent
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.pending_plan import PendingPlan
 from agent_runtime.domain.turn.plan import Plan
 from agent_runtime.domain.turn.plan_progress import PlanProgress
@@ -23,7 +24,7 @@ WorkItem = Draft | ToolResult | Feedback
 @dataclass
 class Turn:
     request: str
-    model: str
+    model: ModelChoice
     settings: TurnSettings = field(default_factory=TurnSettings)
     options: TurnOptions = field(default_factory=TurnOptions)
     understanding: Understanding | None = None

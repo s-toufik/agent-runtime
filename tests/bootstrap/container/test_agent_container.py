@@ -16,6 +16,7 @@ from pycraftcore.authentication.model.no_auth import NoAuth
 from agent_runtime.adapter.inbound.web.stream.stream_agent_controller import (
     StreamAgentController,
 )
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from bootstrap.application.application_metadata import APPLICATION_NAME, APPLICATION_VERSION
 from bootstrap.configuration.settings import ProcessSettings
 from bootstrap.container.agent_container import AgentContainer
@@ -136,7 +137,7 @@ async def test_boot_builds_the_stream_controller_and_becomes_ready(
     assert isinstance(container.stream_agent_controller, StreamAgentController)
     assert isinstance(container.a2a_task_store, VersionedTaskStore)
     assert isinstance(container.a2a_event_stream, TaskEventStream)
-    assert container._llm.turn_defaults.model == "default"
+    assert container._llm.turn_defaults.model == ModelChoice("default")
     assert {task.get_name() for task in container._background} == {
         "mcp-tool-refresher",
         "a2a-task-retention",

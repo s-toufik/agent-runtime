@@ -15,10 +15,11 @@ from agent_runtime.domain.event.progress import Progress, ProgressKind
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_context import ToolContext
+from agent_runtime.domain.turn.model_choice import ModelChoice
 
 CHAT = PeerAgent("chat", "the conversation agent", (AgentSkill("answer", "Answer", "Explains."),))
 OBSERVATION = PeerAgent("observation", "the observation agent")
-CONTEXT = ToolContext(conversation="conversation-7", model="nemotron")
+CONTEXT = ToolContext(conversation="conversation-7", model=ModelChoice("nemotron"))
 
 
 class FakePeers:
@@ -78,8 +79,8 @@ async def test_every_agent_works_in_the_turn_s_model_and_conversation() -> None:
     )
 
     assert {(r.agent, r.conversation, r.model) for r in peers.asked} == {
-        ("chat", "conversation-7", "nemotron"),
-        ("observation", "conversation-7", "nemotron"),
+        ("chat", "conversation-7", ModelChoice("nemotron")),
+        ("observation", "conversation-7", ModelChoice("nemotron")),
     }
 
 

@@ -9,6 +9,7 @@ from agent_runtime.domain.exception.conversation_not_found_exception import (
     ConversationNotFoundException,
 )
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.workflow.step import Step
@@ -38,7 +39,7 @@ def test_a_blank_request_gives_an_untitled_transcript() -> None:
 
 def test_continuing_keeps_the_title_and_takes_the_last_change_and_outcome() -> None:
     later = AT + timedelta(minutes=5)
-    turn = Turn(request="hello", model="m")
+    turn = Turn(request="hello", model=ModelChoice("m"))
     turn.finish(Answer("### Plan", Outcome.AWAITING_APPROVAL))
     exchange = Exchange.asked("hello", AT).after(TurnEvent.finished(turn))
 
@@ -67,7 +68,7 @@ def test_someone_else_s_transcript_is_not_found() -> None:
 
 
 def test_an_exchange_keeps_only_the_events_a_replay_needs() -> None:
-    turn = Turn(request="hi", model="m")
+    turn = Turn(request="hi", model=ModelChoice("m"))
     progress = TurnEvent.progressed(Progress(ProgressKind.AGENT, name="kitchen"))
     kept = [progress, TurnEvent.finished(turn), TurnEvent.failed("boom")]
     skipped = [TurnEvent.entering(Step.PLAN, turn), TurnEvent.answer_delta("Hel")]

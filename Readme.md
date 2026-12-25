@@ -20,7 +20,7 @@ The model only answers. Everything around it is the harness: a routing table pic
                 ┌──────────────────────────────────────────┐
   your app ────►│  agent-runtime                           │
   (homelab-ui)  │                                          │
-       ▲        │  understand ─► plan ─► act ─► review     │──── OpenAI API ───► model server
+       ▲        │  understand ─► plan ─► act ─► review     │──── OpenAI API ───► LLM gateway
        │        │                         │                │
        │        │                         └─► run tools ───│──── MCP ──────────► agent-toolbox
        │        │                                          │                    (or any MCP server)
@@ -39,7 +39,7 @@ The model only answers. Everything around it is the harness: a routing table pic
 You need:
 
 - Python 3.14 and [uv](https://docs.astral.sh/uv/)
-- one or two OpenAI-compatible model servers: the homelab's llama.cpp, NVIDIA's API, or both
+- an OpenAI-compatible LLM gateway that serves the models by name, such as [agent-llm](https://github.com/s-toufik/agent-llm), and the key it gives this agent
 - optionally, an MCP server for tools (the agent starts without one)
 - optionally, MongoDB for conversations and PostgreSQL for A2A tasks (local SQLite files are used when they're unreachable, unless `STORAGE_FALLBACK=false`)
 
@@ -53,7 +53,6 @@ make run
 |---|---|
 | Chat (SSE) | `POST http://<host>:<port>/v1/api2a` (the agent's `routes.api2a`) |
 | Agents | `GET http://<host>:<port>/v1/agents`: this agent and the agents it can call |
-| Models | `GET http://<host>:<port>/v1/models` |
 | A2A (JSON-RPC, other agents) | `POST http://<host>:<port>/a2a`, card at `GET /.well-known/agent-card.json` |
 | Health | `GET http://<host>:<port>/actuator/health` (also `/health/liveness`, `/health/readiness`) |
 | Version | `GET http://<host>:<port>/actuator/info` |
@@ -82,7 +81,6 @@ agents/<name>/
 | `turns` | The routes its turns may take: `direct` (answer without a plan), `clarify` (ask back), `plan` (plan, then run tools), `review` (check the answer). At least `direct` or `plan` |
 | `peers` | The agents it may hand tasks to (`delegate_tasks`), each reached through the connector `agent_<peer>` |
 | `routes` | Where its endpoints are: `a2a` (default `/a2a`) and `api2a` (default `/v1/api2a`) |
-| `model` | Optional: the model this agent always uses, a name from `GET /v1/models` (e.g. `nvidia/nemotron-3.5-lightning-30b-a3b`). Every turn runs on it whatever the request asks (the UI menu, A2A metadata, the supervisor's model), and `GET /v1/models` and the card list only it. The server's pinned steps still apply. A model no provider serves stops the agent at boot. Without it, the request chooses |
 | `guardrail` | `true` (the default) screens every plan before it runs and refuses unsafe ones; `false` runs approved plans unscreened. Every agent of the repository says it explicitly |
 
 | Agent | turns | tool_scope | Prompts of its own |
@@ -98,33 +96,32 @@ agents/<name>/
 
 To add an agent: a folder `agents/<name>/`, and `<name>` in the supervisor's `peers` (it then reaches it at `AGENT_<NAME>_URL`). Nothing in `config/` changes.
 
-### List the models
+### Models and thinking
 
-`GET /v1/models` returns the models a request may name, and the steps that always use one model whatever the request asks:
+The agent keeps no model list: the LLM gateway owns the models, their names, the default and the fallbacks, and lists them at its own `GET /v1/models`. Each turn names a model and how hard it thinks, or takes the agent's defaults:
 
-```json
-{
-  "models": [{ "name": "qwen3-8b", "context_tokens": 16384, "max_output_tokens": 4096, "thinking": false }],
-  "pinned_steps": { "act": "<llm_model>", "understand": "<llm_model>" }
-}
-```
+| Choice | From the request | Default |
+|---|---|---|
+| Model | `model_name`, or the A2A key `<extension uri>/model` | the `llm` operation's `model`: `default`, the gateway's first model |
+| Thinking | `thinking`, or the A2A key `<extension uri>/thinking`: `none`, `low`, `medium` or `high` | the `llm` operation's `reasoning_effort`: `none` |
 
-Build your model picker from `models`. When `pinned_steps` covers every step, the choice has no effect. An agent whose `agent.yml` sets `model` lists only that model.
-
-Which model a step uses, first match wins: the step's pinned model (server config, `agent_<role>`) → the agent's `model` (`agent.yml`) → the request's model (`model_name`, or the A2A `model` key) → the first listed model.
+- Every step of the turn uses that model and level, and so do the agents it hands tasks to.
+- The level goes to the gateway as the standard `reasoning_effort`. agent-llm turns it into what the chosen provider understands, for the fallbacks too.
+- A model the gateway refuses ends the turn with an `error` event that quotes the gateway's reason.
 
 ### Send a message
 
 ```bash
 curl -N http://<host>:<port>/v1/api2a \
   -H 'Content-Type: application/json' \
-  -d '{"message": "how many users signed up today?", "model_name": "qwen3-8b", "request_id": "my-conversation"}'
+  -d '{"message": "how many users signed up today?", "model_name": "groq/gpt-oss-20b", "thinking": "low", "request_id": "my-conversation"}'
 ```
 
 | Field | Meaning |
 |---|---|
 | `message` | What you say (non-empty) |
-| `model_name` | One of the models from `GET /v1/models` |
+| `model_name` | Optional: a model the LLM gateway serves; empty: the agent's default |
+| `thinking` | Optional: `none`, `low`, `medium` or `high`; absent: the agent's default. Another value is refused with `422` |
 | `request_id` | The conversation id: the same value for every message of one conversation; a new value starts an empty one |
 | `auto_approve` | Optional, default `false`. `true` runs a plan as soon as it is written instead of waiting for your "yes" |
 
@@ -138,7 +135,7 @@ The reply is a server-sent event stream: each frame is `event: <type>` + `data: 
 | `progress` | What the agent, or an agent it handed a task to, is doing: `content` is JSON (below) |
 | `token` | A piece of the answer as it is written (only for answers that need no review, with `AGENT_ANSWER_DELIVERY=stream`): append the pieces |
 | `final` | The complete answer: show it, replacing any `token` pieces |
-| `error` | The request failed. An expected failure is one short sentence: the model server is down or too slow, it rejected the request (wrong address or key), or the model is unknown. Anything else comes with its full trace |
+| `error` | The request failed. An expected failure is one short sentence: the LLM gateway is down or too slow, it rejected the request (wrong address or key), or the model is unknown. Anything else comes with its full trace |
 | `complete` | Always last |
 
 A `progress` event's `content` is one JSON object:
@@ -215,10 +212,10 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 | Push notifications, extended card | No: `PushNotificationNotSupportedError` (`-32003`) or `UnsupportedOperationError` (`-32004`) |
 
 - Only text parts are read: a message without text is `TASK_STATE_REJECTED`. The answer is text or Markdown.
-- The card's `capabilities.extensions` offers the agent's own options as the extension `https://github.com/s-toufik/agent-runtime/a2a/turn-options/v1` (not required). Its `params` list the `models` and the `defaultModel`. A client can name it in an `A2A-Extensions` header; the agent reads the options either way.
-- `message.metadata["<extension uri>/model"]` picks the model; otherwise the first model of `GET /v1/models` (the card's `defaultModel`). An agent with its own `model` runs on it whatever the message asks.
+- The card's `capabilities.extensions` offers the agent's own options as the extension `https://github.com/s-toufik/agent-runtime/a2a/turn-options/v1` (not required); its description names the keys it reads. A client can name it in an `A2A-Extensions` header; the agent reads the options either way.
+- `message.metadata["<extension uri>/model"]` picks the model and `["<extension uri>/thinking"]` the thinking level (`none`, `low`, `medium`, `high`); otherwise the agent's defaults (see [Models and thinking](#models-and-thinking)).
 - `message.metadata["<extension uri>/autoApprove"]: true` runs a plan without waiting, like `auto_approve`.
-- Only the extension's keys are read (the short `model` and `autoApprove` of 1.x are gone). Both can also go in the request's `metadata`; the message's win. A value of the wrong type (a number for the model, `"true"` for autoApprove) is ignored.
+- Only the extension's keys are read (the short `model` and `autoApprove` of 1.x are gone). They can also go in the request's `metadata`; the message's win. A value of the wrong type or an unknown level (a number for the model, `"true"` for autoApprove, `"max"` for thinking) is ignored.
 - Send `A2A-Version: 1.0`. Without it the SDK takes the call as A2A 0.3 (`message/send`, `kind: "text"`), which it also understands.
 - A new task when `MAX_CONCURRENT_STREAMS` turns are already running ends `TASK_STATE_FAILED` with "Server is at capacity, please retry."
 - A task not updated for `A2A_TASK_TTL` is deleted with its versions and events (checked every hour) and then answers `TaskNotFoundError` (`-32001`). Its conversation is kept as long, so both expire together.
@@ -243,8 +240,7 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 | `AGENT_ANSWER_DELIVERY` | `stream` | `stream`: answers that need no review arrive as `token` events, then `final`. `whole`: only `final` |
 | `A2A_URL` | empty | The A2A endpoint the agent card announces, e.g. behind a gateway; empty: the address the card was read from, plus `/a2a` (the SDK then logs a warning at start that the card has no URL) |
 | `A2A_TASK_TTL` | `604800` (a week) | How long an A2A task is kept after its last update, in seconds. Keep it equal to the conversation's TTL (`ttl` of the `conversation_mongodb` operation) |
-| `HOMELAB_LLM_BASE_URL`, `HOMELAB_LLM_API_KEY` | one provider required | The homelab's model server, e.g. `http://<llm-server>:<port>/v1`, and its key (empty for a local server) |
-| `NVIDIA_LLM_BASE_URL`, `NVIDIA_LLM_API_KEY` | one provider required | NVIDIA's API, `https://integrate.api.nvidia.com/v1`, and its `nvapi-…` key |
+| `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | required | The LLM gateway's OpenAI-compatible URL, e.g. `http://<host>:<port>/v1`, and the key it gives this agent |
 | `TOOLBOX_URL` | required | The MCP server, e.g. `http://<toolbox-host>:<port>/mcp` |
 | `TOOLBOX_TOKEN` | required | The toolbox's bearer token, sent as `Authorization: Bearer <token>`: get one from the toolbox's `POST /auth/token` (as its `JWT_USERNAME`, with `"expire": "never"` for a deployed agent) |
 | `DB_MONGO_CHECKPOINT_HOST` / `_PORT` / `_NAME` / `_USERNAME` / `_PASSWORD` | required | Conversation storage in MongoDB |
@@ -262,32 +258,29 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 
 | File | What you set there |
 |---|---|
-| `connector/api.yml` | The model providers, `homelab_llm_provider` and `nvidia_llm_provider`; per provider, `timeout` (seconds one model call may wait) and `retry` (retries after a 5xx, a 429 or a connection failure; a silent model is not retried) |
+| `connector/api.yml` | The LLM gateway, `llm_gateway`: `timeout` (seconds one model call may wait) and `retry` (retries after a 5xx, a 429 or a connection failure; a silent model is not retried) |
 | `connector/mcp.yml` | The MCP servers |
 | `connector/database.yml` | How to reach each database server: `mongodb`, `sqlite` (the folder) and `postgresql`, with their `timeout` and `pool`; nothing about what's stored |
 | `operation/database.yml` | What each use stores where: `conversation_mongodb` (database `agent_{agent}`, `checkpoints` and `writes` collections, `ttl` a week), `conversation_sqlite` (file name), `a2a_tasks_postgresql` and `a2a_tasks_sqlite` (database or file, table `tasks_{agent}`, `ttl` from `A2A_TASK_TTL`). The A2A SDK adds two tables next to it, shared by the agents of that database: `task_versions` (a version per task, so two replicas never overwrite each other) and `task_events` (each task's updates, read by `SubscribeToTask` on another replica). `{agent}` is replaced by the agent's name. At boot, the `ttl` of `conversation_mongodb` is applied to the MongoDB TTL indexes already there (pycraftcore's `MongoTtlIndex`), so changing it needs no manual step; the MongoDB user needs `collMod` (`dbAdmin` or root). An operation without `ttl` keeps its data |
 | `connector/a2a.yml` | `a2a_self`, the A2A endpoint the card announces (`base_url` from `A2A_URL`; empty: the address the card was read from) and its binding, `JSONRPC`, the only one served; `agent_peer`, the template of the connector to each agent in `peers` (timeout, binding, auth), whose address comes from `AGENT_<PEER>_URL` |
 | `operation/a2a.yml` | `a2a`: the A2A endpoint this agent serves (`a2a_self`) |
 | `connector/telemetry.yml` | The OTLP receiver (Grafana Alloy in the homelab) |
-| `operation/llm.yml` | The models users can pick, and their parameters |
-| `operation/agent.yml` | Which model each step uses |
+| `operation/llm.yml` | The turn's defaults: model, thinking, sampling and budget |
 | `server/asgi.yml` | How the API is served: `base_path`, `docs`, `cors_origins`, and `parameters` (`max_concurrent_streams`, `answer_delivery`) |
 
-**Models** (`operation/llm.yml`), one entry per model:
+**The `llm` operation** (`operation/llm.yml`):
 
-| Parameter                | Meaning                                                                                                  | Default            |
-|--------------------------|----------------------------------------------------------------------------------------------------------|--------------------|
-| `model`                  | The name the model server knows, and the `model_name` requests use                                       | the entry's `name` |
-| `temperature`            | Sampling temperature                                                                                     | `0.0`              |
-| `max_output_tokens`      | Longest reply                                                                                            | `8000`             |
-| `max_context_tokens`     | The model's context window; never more than the server's own (`--ctx-size` for llama.cpp)                | `8000`             |
-| `max_iterations`         | Step budget per message                                                                                  | `10`               |
-| `max_reflection_retries` | How many times a rejected answer is rewritten                                                            | `2`                |
-| `reasoning_effort`       | `null`: no thinking. `low` / `medium` / `high`: think first (slower, needs a larger `max_output_tokens`) | `null`             |
+| Parameter                | Meaning                                                                                                              | Default |
+|--------------------------|----------------------------------------------------------------------------------------------------------------------|---------|
+| `model`                  | The model of a turn that names none; `default` is the gateway's first model                                         | required |
+| `reasoning_effort`       | The thinking of a turn that names none: `none`, or `low` / `medium` / `high` to think first (slower, needs a larger `max_output_tokens`) | `none` |
+| `temperature`            | Sampling temperature                                                                                                 | `0.0`   |
+| `max_output_tokens`      | Longest reply                                                                                                        | `8000`  |
+| `max_context_tokens`     | The context window the agent fills; keep it within the smallest window of the models people pick                    | `8000`  |
+| `max_iterations`         | Step budget per message                                                                                              | `10`    |
+| `max_reflection_retries` | How many times a rejected answer is rewritten                                                                        | `2`     |
 
-**Two providers.** Each model's entry names its provider with `connector:` (`${connector.homelab_llm_provider}` or `${connector.nvidia_llm_provider}`), and is called on that provider's URL, with its key.
-- Each provider has its own HTTP client, retries and circuit breaker (`llm-homelab`, `llm-nvidia_nim`): NVIDIA failing never blocks the homelab's models, and the other way round.
-- A provider whose URL is empty is left out with its models, and the boot log says so. Two models with the same `model` name: the first one listed is kept, with a warning.
+**One gateway.** Every model call goes to `LLM_GATEWAY_URL` through one HTTP client, with its retries and its circuit breaker (`llm-llm_gateway`), and one chat client per model and thinking level. Choosing the provider, falling back and leaving a failing one aside is the gateway's job.
 
 **How a request fits the window.** Before each model call, the agent sizes the request to `max_context_tokens`:
 - The planner sees every tool as a typed signature, its inputs with their types and defaults and what it returns, then the first sentence of its description, so it can pick the tool by what goes in and comes out. How to use a tool (for heavy work, which tool keeps large results out of the context) is in that tool's description, not in the generic prompts. The act step's prompt lists each tool in one line (name, first sentence, argument names), and full definitions go only with the tools the model may call: none for a direct answer (just the plan request), and only the plan's tools in a plan step. With the homelab's 55 tools: about 4k tokens to plan, 2.5k for a direct answer, 4–10k for a plan step.
@@ -295,12 +288,7 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 - This turn's tool results come first. When they don't fit, each is cut to a quarter of the room, then the older ones to a few lines, and the latest last. A cut result ends with a note telling the model to ask the tool for less, e.g. with a filter or a limit.
 - The conversation history gets what is left, newest first. After the reply, SUMMARIZE folds the oldest messages into a summary once they pass half the window.
 
-To add a model: add its entry with its provider, list it under `operation:` in `config/root.yml`, and restart. An entry's key cannot contain a dot: write `qwen3_5-2b` as the key and `model: qwen3.5-2b` in its parameters.
-
-**Model per step** (`operation/agent.yml`): each step that calls a model has an entry named after its role. Today: `agent_context` (understand), `agent_plan`, `agent_act`, `agent_reflection` (review), `agent_guard` (screen) and `agent_summary`.
-
-- `parameters.model: null`: the step uses the model named in the request.
-- `parameters.model: <name>`: the step always uses that model, on that model's provider (the entry's own `connector:` is used only for a model no provider lists). When `agent_act` is fixed, its entry also sets the step budget (`max_iterations`, `max_reflection_retries`, `max_context_tokens`).
+To add a model, add it to the gateway's catalog (agent-llm's `config/catalog.yml`): the agents can use it at once, and Open WebUI's model menu lists it at its next sync.
 
 **More MCP servers:** add a connector whose name starts with `external_mcp_` in `connector/mcp.yml`, list it under `mcp:` in `config/root.yml`, and restart. Its tools join the same catalogue:
 
@@ -396,15 +384,15 @@ MCP is reached the way the web framework is: through pycraftcore. `McpTool` and 
 | `src/agent_runtime/domain/a2a/` | `TaskState` (and the rule from an `Outcome` to a task state), `TaskUpdate`, `A2aTaskRequest`, `TurnOptions` and the turn-options extension's keys. Plain Python: the SDK never reaches the domain |
 | `src/agent_runtime/application/agent/` | `DelegateTasksTool` (the `delegate_tasks` tool: one call, several agents at once, each reporting its progress) and its provider, `PeerDirectory` (the agents last found, which the plan and act steps pass to the model as `{agents}`, rendered by `prompts/agent_roster.py`); `ListAgents` is in `use_case/` |
 | `src/agent_runtime/adapter/outbound/agent/a2a/` | `A2aPeerAgents`: one `SdkA2aClient` (pycraftcore `a2a`) per peer, which reads its card, streams the task asked of it and cancels it on the peer when the asker stops following it before it ends. `peer_outcome` maps the task's final state to a `PeerOutcome`, `peer_progress` reads the peer's progress from its status updates. `close()` lets the cancellations in flight finish |
-| `src/agent_runtime/application/use_case/run_a2a_task.py` | `RunA2aTask`, behind `RunA2aTaskPort`: picks the model, runs `HandleMessage` in the task's conversation, and reports each event as a `TaskUpdate` |
-| `src/agent_runtime/adapter/inbound/a2a/` | The only code that knows the SDK: `A2aAgentExecutor` (the SDK's `AgentExecutor`, calls `RunA2aTask`), `A2aTaskPresenter` (a `TaskUpdate` → `TaskUpdater` calls), `agent_card` (an `AgentProfile` → the SDK's `AgentCard`; the served card adds the `TurnOptions` from `DescribeA2aOptions` as the turn-options extension), `turn_options_extension` (the extension's URI, its card entry, and reading its metadata keys), `DelegatingTaskStore` and `DelegatingTaskEventStream` (the versioned task store and the event stream chosen at boot, behind the handler built before them), `TaskRetention` (deletes the tasks of the store's table older than the `ttl` of the chosen operation, with their versions and events). The SDK does JSON-RPC, the task store, streaming and cancel |
+| `src/agent_runtime/application/use_case/run_a2a_task.py` | `RunA2aTask`, behind `RunA2aTaskPort`: passes the asked model and thinking on, runs `HandleMessage` in the task's conversation, and reports each event as a `TaskUpdate` |
+| `src/agent_runtime/adapter/inbound/a2a/` | The only code that knows the SDK: `A2aAgentExecutor` (the SDK's `AgentExecutor`, calls `RunA2aTask`), `A2aTaskPresenter` (a `TaskUpdate` → `TaskUpdater` calls), `agent_card` (an `AgentProfile` → the SDK's `AgentCard`; the served card adds the turn-options extension), `turn_options_extension` (the extension's URI, its card entry, and reading its metadata keys), `DelegatingTaskStore` and `DelegatingTaskEventStream` (the versioned task store and the event stream chosen at boot, behind the handler built before them), `TaskRetention` (deletes the tasks of the store's table older than the `ttl` of the chosen operation, with their versions and events). The SDK does JSON-RPC, the task store, streaming and cancel |
 | `src/agent_runtime/adapter/inbound/exception/`, `turn_status.py` | What every inbound adapter shares: `ServerAtCapacityException` (503) and the step labels. Inbound adapters never import each other, and a contract checks it |
-| `src/agent_runtime/adapter/outbound/llm/` | One LangChain adapter per model role, `ModelCatalog`, and `langchain/prompts/`: the generic system prompts and `PromptBook` (each step's prompt: the agent's, else the generic one, checked at boot) |
+| `src/agent_runtime/adapter/outbound/llm/` | One LangChain adapter per model role, `ChatModels` (one chat client per model and thinking level, all on the gateway's connection), and `langchain/prompts/`: the generic system prompts and `PromptBook` (each step's prompt: the agent's, else the generic one, checked at boot) |
 | `src/agent_runtime/adapter/outbound/tool/` | `Toolbox` (the tools the steps see) and `mcp/` (discovery and calls through pycraftcore's `McpClient`, and the scope's toolbox endpoint) |
 | `src/agent_runtime/adapter/outbound/langgraph/` | The graph: one node per step, edges built from `TurnPolicy`, state codec, checkpointer |
 | `src/bootstrap/` | Settings, the agent definition (`configuration/agent_definition.py`, read with pycraftcore's `OmegaTreeReader`), the wiring (`di/`), the container, `create_agent_application`, which Granian calls, and `application/application_metadata.py` (name, version and authors, read from the installed package) |
 | `agents/` | One folder per agent (see [Agents](#agents)) |
-| `src/bootstrap/di/` | One wiring class per kind, each given what it needs: `ToolsDI` (MCP tools), `ModelsDI` (model providers and clients), `StorageDI` (conversation checkpointer, A2A task database, each with its SQLite fallback, or a `StorageUnavailableException` that stops the boot when `STORAGE_FALLBACK` is `false`), `WorkflowDI` (steps and graph), `A2aDI` (card, request handler, task store, event stream, cleanup). `AgentDI` composes them and builds the use cases |
+| `src/bootstrap/di/` | One wiring class per kind, each given what it needs: `ToolsDI` (MCP tools), `LlmGatewayDI` (the gateway's connection, the turn defaults and `ChatModels`), `StorageDI` (conversation checkpointer, A2A task database, each with its SQLite fallback, or a `StorageUnavailableException` that stops the boot when `STORAGE_FALLBACK` is `false`), `WorkflowDI` (steps and graph), `A2aDI` (card, request handler, task store, event stream, cleanup). `AgentDI` composes them and builds the use cases |
 | `src/bootstrap/application/fastapi/` | The API: `router/` (`/v1` routes; the A2A card route and the SDK's JSON-RPC route), `schema/` (request and response bodies, pydantic), `fastapi_api.py` (the app, built with `pycraftcore.web_fastapi`, traced with the OpenTelemetry FastAPI instrumentation) |
 | `config/` | YAML configuration |
 | `tests/` | Unit and scenario tests |
@@ -458,7 +446,7 @@ With `guardrail: true` in the agent's `agent.yml`, `TurnPolicy(screen=True)` rep
 | A new request option | `AgentRequestSchema` (`bootstrap/application/fastapi/schema/`) → `AgentRequest` → `TurnOptions`, read in the domain |
 | A new route | A function in a router of `bootstrap/application/fastapi/router/`, listed in `fastapi_api.py`. A service it needs comes in as a provider (`Callable[[], Service]`) given by the container in `create_agent_application` |
 | A new step | A `Step` value, a handler in `application/step/`, a node class in `langgraph/node/` listed in `NODE_TYPES`, the handler in `WorkflowDI.steps`, and its rows in `TurnPolicy` |
-| A new model role | An `AgentRole` value, its entry in `operation/agent.yml` (and `root.yml`), and a LangChain adapter behind the step's port |
+| A new model role | A LangChain adapter behind the step's port, given `ChatModels` in `WorkflowDI`, that calls `for_model(turn.model)` |
 | A new source of tools | A connector in `connector/mcp.yml` (see [More MCP servers](#configure-it)); a non-MCP source is a new adapter behind the `ToolCatalog` and `ToolExecutor` ports |
 
 ### Tests and checks
@@ -486,7 +474,7 @@ The evaluation lives in its own repository, [agent-evaluation](https://github.co
 
 `make docker_build` builds `agent:local`. The image listens on port 8000, reads its configuration from `/app/config`, and takes the [environment variables](#configure-it) above.
 
-On the homelab it runs as a Helm release: [`devops/helm/values.yml`](devops/helm/values.yml) is how it runs there (env variables, Secrets it reads, port, probes, volumes). homelab-infra adds only this server's choices, in `apps/agent-runtime/values.yaml.gotmpl` (the address of its own LLM, `HOMELAB_LLM_BASE_URL`).
+On the homelab it runs as a Helm release: [`devops/helm/values.yml`](devops/helm/values.yml) is how it runs there (env variables, Secrets it reads, port, probes, volumes). homelab-infra's apps registry adds each agent's own choices: `AGENT`, its database, its Keycloak client and its key to the LLM gateway (`secrets: llm-client`).
 
 **More than one replica.** An agent can run as several replicas behind one Service:
 

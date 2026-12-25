@@ -47,7 +47,7 @@ class TurnEvent:
             answer=turn.answer,
             steps_taken=turn.steps_taken,
             max_steps=turn.settings.max_steps,
-            model=turn.model,
+            model=turn.model.name,
             tools=_used_tools(turn),
             usage=usage,
         )

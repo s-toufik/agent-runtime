@@ -8,9 +8,10 @@ from agent_runtime.domain.exception.tool_unavailable_exception import ToolUnavai
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_context import ToolContext
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
+from agent_runtime.domain.turn.model_choice import ModelChoice
 
 SPEC = ToolSpecification(name="run_sql", description="SQL.", parameters={"type": "object"})
-CONTEXT = ToolContext(conversation="conversation-1", model="m")
+CONTEXT = ToolContext(conversation="conversation-1", model=ModelChoice("m"))
 
 
 class FakeClient:

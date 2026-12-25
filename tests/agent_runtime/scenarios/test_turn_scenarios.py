@@ -24,6 +24,7 @@ from agent_runtime.domain.turn.action import Action
 from agent_runtime.domain.turn.answer import NO_PLAN
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.intent import Intent
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.plan import PlannedStep
 from agent_runtime.domain.turn.turn import Turn
@@ -91,7 +92,7 @@ class Agent:
     ) -> TurnEvent:
         turn = Turn(
             message,
-            "m",
+            ModelChoice("m"),
             settings or TurnSettings(max_steps=6),
             options=TurnOptions(auto_approve=auto_approve),
         )

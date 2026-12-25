@@ -2,6 +2,7 @@ from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_result import ToolResult
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.intent import Intent
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
@@ -17,7 +18,7 @@ def turn(
 ) -> Turn:
     created = Turn(
         request="msg",
-        model="m",
+        model=ModelChoice("m"),
         settings=TurnSettings(max_steps=max_steps, max_retries=max_retries),
     )
     if intent is not None:
