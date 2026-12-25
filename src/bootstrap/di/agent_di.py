@@ -7,20 +7,18 @@ from agent_runtime.adapter.inbound.telemetry.activity_gauges import ActivityGaug
 from agent_runtime.adapter.outbound.llm.langchain.prompts.generic_prompts import prompt_book
 from agent_runtime.adapter.outbound.llm.langchain.prompts.prompt_book import PromptBook
 from agent_runtime.application.agent.activity_tracker import ActivityTracker
-from agent_runtime.application.agent.agent_models import AgentModels
 from agent_runtime.application.conversation.transcript_log import TranscriptLog
 from agent_runtime.application.port.inbound.get_activity_port import GetActivityPort
 from agent_runtime.application.port.outbound.transcript_repository import TranscriptRepository
 from agent_runtime.application.use_case.get_activity import GetActivity
 from agent_runtime.application.use_case.handle_message import HandleMessage
-from agent_runtime.application.use_case.list_models import ListModels
 from agent_runtime.domain.agent.agent import Agent
 from bootstrap.configuration.agent_definition import LoadAgentDefinition
 from bootstrap.configuration.server_parameters import ServerParameters
 from bootstrap.constant import IDENTITY_TIMEOUT
 from bootstrap.di.base_di import BaseDI
 from bootstrap.di.clock import utc_now
-from bootstrap.di.models_di import ModelsDI
+from bootstrap.di.llm_gateway_di import LlmGatewayDI
 from bootstrap.di.storage_di import StorageDI
 from bootstrap.di.tools_di import ToolsDI
 from bootstrap.di.workflow_di import WorkflowDI
@@ -77,12 +75,8 @@ class AgentDI(BaseDI):
         )
 
     @cached_property
-    def _agent_models(self) -> AgentModels:
-        return AgentModels(self._models.catalog, self._agent.model)
-
-    @cached_property
-    def _models(self) -> ModelsDI:
-        return ModelsDI(self._configuration, self._logging, self._telemetry_provider)
+    def _llm(self) -> LlmGatewayDI:
+        return LlmGatewayDI(self._configuration, self._logging, self._telemetry_provider)
 
     @cached_property
     def _storage(self) -> StorageDI:
@@ -96,7 +90,7 @@ class AgentDI(BaseDI):
     @cached_property
     def _workflow(self) -> WorkflowDI:
         return WorkflowDI(
-            self._models.chat_models,
+            self._llm.chat_models,
             self._logging,
             answer_delivery=self._server_parameters.answer_delivery,
             prompts=self._prompts,
@@ -110,21 +104,18 @@ class AgentDI(BaseDI):
         )
         return HandleMessage(
             runner,
-            self._agent_models,
+            self._llm.turn_defaults,
             self._activity,
             TranscriptLog(transcripts, utc_now),
             self._logging,
         )
-
-    def _list_models(self) -> ListModels:
-        return ListModels(self._agent_models)
 
     async def close(self) -> None:
         storage: StorageDI | None = self.__dict__.get("_storage")
         if storage is not None:
             await storage.close()
         await self._stop_factories()
-        for module in (self.__dict__.get("_models"), self.__dict__.get("_tools")):
+        for module in (self.__dict__.get("_llm"), self.__dict__.get("_tools")):
             if module is not None:
                 await module.close()
         identity: httpx.AsyncClient | None = self.__dict__.get("_identity_http")

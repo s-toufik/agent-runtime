@@ -7,36 +7,48 @@ from pydantic import SecretStr
 
 from agent_runtime.adapter.outbound.llm.enum.reasoning_effort import ReasoningEffort
 from agent_runtime.adapter.outbound.llm.schema import ModelConnector, ModelParameters
+from agent_runtime.domain.turn.turn_defaults import TurnDefaults
+from agent_runtime.domain.turn.turn_settings import TurnSettings
 
 NO_KEY: str = "No_Key"
 
 
-class ModelSettingsMapper:
+class LlmOperationMapper:
     def __init__(self, operation: ApiOperation) -> None:
         self._operation = operation
 
-    def __call__(self) -> tuple[ModelConnector, ModelParameters]:
+    def connector(self) -> ModelConnector:
         connector: ApiConnector = self._operation.connector
-        parameters = self._operation.parameters
+        return ModelConnector(
+            base_url=connector.base_url.strip(),
+            api_key=SecretStr(connector_api_key(connector) or NO_KEY),
+            timeout_seconds=float(connector.timeout),
+            name=connector.name,
+        )
 
-        return (
-            ModelConnector(
-                base_url=connector.base_url,
-                api_key=SecretStr(connector_api_key(connector) or NO_KEY),
-                timeout_seconds=float(connector.timeout),
-                name=connector.name,
-            ),
-            ModelParameters(
-                model_name=str(parameters.get("model") or self._operation.name),
-                max_output_tokens=cast(int, parameters.get("max_output_tokens", 8000)),
-                max_context_tokens=cast(int, parameters.get("max_context_tokens", 8000)),
-                temperature=cast(float, parameters.get("temperature", 0.0)),
-                max_iterations=cast(int, parameters.get("max_iterations", 10)),
-                max_reflection_retries=cast(int, parameters.get("max_reflection_retries", 2)),
-                reasoning_effort=_reasoning_effort(parameters.get("reasoning_effort")),
-                stream_usage=_stream_usage(),
+    def parameters(self) -> ModelParameters:
+        parameters = self._operation.parameters
+        return ModelParameters(
+            temperature=cast(float, parameters.get("temperature", 0.0)),
+            max_output_tokens=self._output_tokens(),
+            reasoning_effort=_reasoning_effort(parameters.get("reasoning_effort")),
+            stream_usage=_stream_usage(),
+        )
+
+    def turn_defaults(self) -> TurnDefaults:
+        parameters = self._operation.parameters
+        return TurnDefaults(
+            model=str(parameters.get("model") or ""),
+            settings=TurnSettings(
+                max_steps=cast(int, parameters.get("max_iterations", 10)),
+                max_retries=cast(int, parameters.get("max_reflection_retries", 2)),
+                context_tokens=cast(int, parameters.get("max_context_tokens", 8000)),
+                output_tokens=self._output_tokens(),
             ),
         )
+
+    def _output_tokens(self) -> int:
+        return cast(int, self._operation.parameters.get("max_output_tokens", 8000))
 
 
 def _stream_usage() -> bool:

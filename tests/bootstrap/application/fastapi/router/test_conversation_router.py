@@ -21,15 +21,10 @@ MINE = Transcript.started("c1", "a1b2", "plan dinner", NOW - timedelta(hours=1))
 THEIRS = Transcript.started("c2", "z9", "secret", NOW)
 
 
-class NoModels:
-    async def handle(self): ...
-
-
 def _app(logger, transcripts: InMemoryTranscripts, memory: InMemoryConversationMemory):
     return fastapi_api(
         logger,
         lambda: cast(StreamAgentController, None),
-        NoModels,
         transcripts=transcripts,
         memory=memory,
     )

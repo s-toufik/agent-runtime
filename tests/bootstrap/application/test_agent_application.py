@@ -30,18 +30,16 @@ def create_app(monkeypatch, base_path: str = "", docs: bool = False) -> ASGIApp:
     return create_agent_application(settings=settings)
 
 
-async def test_a_booted_api_reports_healthy_and_lists_the_configured_models(
-    monkeypatch, booted
-) -> None:
+async def test_a_booted_api_reports_healthy_and_lists_its_agent(monkeypatch, booted) -> None:
     async with http_client(create_app(monkeypatch)) as client:
         health = await client.get("/actuator/health")
         readiness = await client.get("/actuator/health/readiness")
-        models = await client.get("/v1/models")
+        agents = await client.get("/v1/agents")
 
     assert (health.status_code, health.json()) == (200, {"status": "UP"})
     assert (readiness.status_code, readiness.json()) == (200, {"status": "UP"})
-    assert models.status_code == 200
-    assert models.json()["models"]
+    assert agents.status_code == 200
+    assert agents.json()["agents"]
 
 
 async def test_the_api_is_served_under_the_base_path(monkeypatch, booted) -> None:
@@ -62,7 +60,7 @@ async def test_the_api_documentation_is_off_unless_web_docs_is_true(monkeypatch,
     assert hidden.status_code == 404
     assert ui.status_code == 200
     assert schema.json()["info"]["title"] == "agent-runtime"
-    assert {"/v1/api2a", "/v1/models", "/actuator/health"} <= set(schema.json()["paths"])
+    assert {"/v1/api2a", "/v1/agents", "/actuator/health"} <= set(schema.json()["paths"])
 
 
 async def test_the_api_documentation_follows_the_base_path(monkeypatch, booted) -> None:
@@ -79,7 +77,7 @@ async def test_each_route_is_logged_at_startup(monkeypatch, booted, caplog) -> N
         pass
 
     assert "Route POST /v1/api2a included" in caplog.text
-    assert "Route GET /v1/models included" in caplog.text
+    assert "Route GET /v1/agents included" in caplog.text
 
 
 async def test_a_boot_failure_stops_the_startup_and_is_logged(monkeypatch, caplog) -> None:

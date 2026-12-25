@@ -7,7 +7,6 @@ from agent_runtime.adapter.inbound.web.stream.stream_agent_controller import (
     StreamAgentController,
 )
 from agent_runtime.domain.request.agent_request import AgentRequest
-from tests.agent_runtime.application.fakes import LISTING
 from tests.bootstrap.application.fastapi.support import fastapi_api
 from tests.support.tracing import by_name, is_child_of
 from tests.support.web import http_client
@@ -26,13 +25,8 @@ class TracingAgent:
         return frames()
 
 
-class FakeModels:
-    async def handle(self):
-        return LISTING
-
-
 def app(logger):
-    return fastapi_api(logger, lambda: cast(StreamAgentController, TracingAgent()), FakeModels)
+    return fastapi_api(logger, lambda: cast(StreamAgentController, TracingAgent()))
 
 
 async def test_a_message_is_one_trace_with_the_agent_s_work_inside_it(logger, spans) -> None:

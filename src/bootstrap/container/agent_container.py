@@ -24,19 +24,14 @@ from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTu
 from agent_runtime.application.port.inbound.delete_conversation_port import (
     DeleteConversationPort,
 )
-from agent_runtime.application.port.inbound.describe_a2a_options_port import (
-    DescribeA2aOptionsPort,
-)
 from agent_runtime.application.port.inbound.get_activity_port import GetActivityPort
 from agent_runtime.application.port.inbound.get_conversation_port import GetConversationPort
 from agent_runtime.application.port.inbound.list_agents_port import ListAgentsPort
 from agent_runtime.application.port.inbound.list_conversations_port import (
     ListConversationsPort,
 )
-from agent_runtime.application.port.inbound.list_models_port import ListModelsPort
 from agent_runtime.application.port.inbound.run_a2a_task_port import RunA2aTaskPort
 from agent_runtime.application.use_case.delete_conversation import DeleteConversation
-from agent_runtime.application.use_case.describe_a2a_options import DescribeA2aOptions
 from agent_runtime.application.use_case.get_conversation import GetConversation
 from agent_runtime.application.use_case.list_agents import ListAgents
 from agent_runtime.application.use_case.list_conversations import ListConversations
@@ -133,16 +128,8 @@ class AgentContainer(AgentDI):
         return self._a2a.request_handler
 
     @cached_property
-    def list_models(self) -> ListModelsPort:
-        return self._list_models()
-
-    @cached_property
     def list_agents(self) -> ListAgentsPort:
         return ListAgents(self._agent, self._tools.peer_directory)
-
-    @cached_property
-    def a2a_options(self) -> DescribeA2aOptionsPort:
-        return DescribeA2aOptions(self.list_models)
 
     @cached_property
     def actuator(self) -> Actuator:
@@ -176,7 +163,7 @@ class AgentContainer(AgentDI):
         return []
 
     async def boot(self) -> None:
-        _ = self._models.http_clients
+        _ = self._llm.chat_models
         await self._start_factories()
         transcripts = await self._storage.transcripts()
         memory = await self._storage.conversation_memory()
@@ -192,7 +179,7 @@ class AgentContainer(AgentDI):
         self._list_conversations = ListConversations(transcripts)
         self._get_conversation = GetConversation(transcripts)
         self._delete_conversation = DeleteConversation(transcripts, memory)
-        self._run_a2a_task = RunA2aTask(handle_message, QueueTurnEventStream, self.list_models)
+        self._run_a2a_task = RunA2aTask(handle_message, QueueTurnEventStream)
         _ = self._activity_gauges
         tasks = await self._storage.a2a_tasks()
         self._a2a_task_store = await self._a2a.task_store(tasks)

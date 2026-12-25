@@ -12,10 +12,10 @@ from agent_runtime.adapter.outbound.langgraph.node.agent_nodes import agent_node
 from agent_runtime.adapter.outbound.langgraph.state.turn_state_codec import TurnStateCodec
 from agent_runtime.application.agent.activity_tracker import ActivityTracker
 from agent_runtime.application.conversation.transcript_log import TranscriptLog
-from agent_runtime.application.port.outbound.model_registry import ModelRegistry
 from agent_runtime.application.port.outbound.workflow_runner import WorkflowRunner
 from agent_runtime.application.step.step_handler import StepHandler
 from agent_runtime.application.use_case.handle_message import HandleMessage
+from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from agent_runtime.domain.workflow.turn_policy import TurnPolicy
 from tests.support.conversations import FixedClock, InMemoryTranscripts
 
@@ -30,14 +30,14 @@ def langgraph_runner(steps: list[StepHandler], logger, checkpointer) -> LangGrap
 
 def handle_message(
     runner: WorkflowRunner,
-    models: ModelRegistry,
+    defaults: TurnDefaults,
     logger,
     transcripts: InMemoryTranscripts | None = None,
     activity: ActivityTracker | None = None,
 ) -> HandleMessage:
     return HandleMessage(
         runner,
-        models,
+        defaults,
         activity or ActivityTracker(),
         TranscriptLog(transcripts or InMemoryTranscripts(), FixedClock()),
         logger,

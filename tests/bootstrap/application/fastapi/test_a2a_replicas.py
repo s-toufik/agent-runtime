@@ -29,7 +29,7 @@ from bootstrap.configuration.a2a_settings import A2aSettings
 from bootstrap.di.a2a_di import A2aDI
 from bootstrap.di.storage_di import A2aTaskStorage
 from tests.bootstrap.application.fastapi.support import a2a_connector, fastapi_api
-from tests.support.a2a import Models, finished
+from tests.support.a2a import finished
 from tests.support.agents import AGENT
 from tests.support.identity import SIGNED_IN, server_parameters, signed
 from tests.support.web import running_server
@@ -77,7 +77,7 @@ class Replica:
         self.storage = A2aTaskStorage(
             create_async_engine(f"sqlite+aiosqlite:///{database}"), OPERATION
         )
-        run_task = RunA2aTask(self.work, QueueTurnEventStream, Models())
+        run_task = RunA2aTask(self.work, QueueTurnEventStream)
         self._store: VersionedTaskStore | None = None
         self._a2a = A2aDI(
             AGENT,
@@ -89,7 +89,7 @@ class Replica:
             task_store=lambda: self.store,
             event_stream=lambda: self._stream,
         )
-        self.app = fastapi_api(logger, lambda: None, Models, a2a=self._a2a.request_handler)
+        self.app = fastapi_api(logger, lambda: None, a2a=self._a2a.request_handler)
 
     @property
     def store(self) -> VersionedTaskStore:

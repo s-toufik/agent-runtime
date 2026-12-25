@@ -29,7 +29,7 @@ async def test_the_workflow_graph_screens_plans_only_when_the_agent_has_its_guar
     nodes = set(runner.graph.get_graph().nodes) - {"__start__", "__end__"}
     expected = {step.value for step in Step if step is not Step.END}
     assert nodes == (expected if guardrail else expected - {Step.SCREEN.value})
-    await di._models.close()
+    await di._llm.close()
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,7 @@ async def test_the_final_reply_follows_the_answer_delivery(monkeypatch, delivery
     di = AgentDI(make_settings())
 
     assert isinstance(di._workflow.final_reply(), reader)
-    await di._models.close()
+    await di._llm.close()
 
 
 @pytest.mark.parametrize(
@@ -67,4 +67,4 @@ async def test_an_agent_s_graph_has_only_the_steps_its_turns_reach(tmp_path, tur
     assert nodes == {step.value for step in Step if step is not Step.END} - {
         s.value for s in absent
     }
-    await di._models.close()
+    await di._llm.close()

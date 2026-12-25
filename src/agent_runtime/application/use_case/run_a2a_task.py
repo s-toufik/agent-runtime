@@ -1,10 +1,8 @@
 from collections.abc import AsyncGenerator, Callable
 
 from agent_runtime.application.port.inbound.handle_message_port import HandleMessagePort
-from agent_runtime.application.port.inbound.list_models_port import ListModelsPort
 from agent_runtime.application.port.outbound.turn_event_stream import TurnEventStream
 from agent_runtime.application.turn.running_turn import RunningTurn
-from agent_runtime.application.use_case.describe_a2a_options import DescribeA2aOptions
 from agent_runtime.domain.a2a.a2a_task_request import A2aTaskRequest
 from agent_runtime.domain.a2a.task_update import TaskUpdate
 from agent_runtime.domain.request.agent_request import AgentRequest
@@ -15,15 +13,13 @@ class RunA2aTask:
         self,
         handle_message: HandleMessagePort,
         stream_events: Callable[[], TurnEventStream],
-        models: ListModelsPort,
     ) -> None:
         self._handle_message = handle_message
         self._stream_events = stream_events
-        self._options = DescribeA2aOptions(models)
 
     async def run(self, request: A2aTaskRequest) -> AsyncGenerator[TaskUpdate]:
         message = AgentRequest(
-            request.text, await self._model_for(request), request.context_id, request.auto_approve
+            request.text, request.model_name, request.context_id, request.auto_approve
         )
         events: TurnEventStream = self._stream_events()
         turn = RunningTurn.start(self._handle_message, message, events)
@@ -37,9 +33,3 @@ class RunA2aTask:
                 yield TaskUpdate.unanswered()
         finally:
             await turn.stop()
-
-    async def _model_for(self, request: A2aTaskRequest) -> str:
-        if request.model_name:
-            return request.model_name
-        options = await self._options.handle()
-        return options.default_model

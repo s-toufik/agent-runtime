@@ -37,11 +37,11 @@ from tests.agent_runtime.application.fakes import (
     FakeActor,
     FakeCatalog,
     FakeClassifier,
-    FakeModels,
     FakePlanner,
     FakeReviewer,
     FakeSummarizer,
     FakeTokens,
+    turn_defaults,
 )
 from tests.bootstrap.application.fastapi.support import a2a_connector, fastapi_api, peer_app
 from tests.support.a2a import HangingUseCase
@@ -60,10 +60,6 @@ ASK_CODING = ToolCall(
 )
 
 
-class NoModels:
-    async def handle(self): ...
-
-
 async def test_a_client_disconnect_cancels_the_turn_and_frees_its_slot(logger) -> None:
     use_case = HangingUseCase()
     controller = StreamAgentController(
@@ -74,7 +70,7 @@ async def test_a_client_disconnect_cancels_the_turn_and_frees_its_slot(logger) -
         max_concurrent_streams=1,
         heartbeat_seconds=None,
     )
-    app = fastapi_api(logger, lambda: controller, NoModels)
+    app = fastapi_api(logger, lambda: controller)
 
     async with running_server(app) as base_url:
         async with httpx.AsyncClient(base_url=base_url, headers=SIGNED_IN) as client:
@@ -103,7 +99,7 @@ def _supervisor(peers: A2aPeerAgents, logger) -> HandleMessage:
         FinishStep(),
         SummarizeStep(FakeSummarizer(), FakeTokens(0), logger),
     ]
-    return handle_message(langgraph_runner(steps, logger, InMemorySaver()), FakeModels(), logger)
+    return handle_message(langgraph_runner(steps, logger, InMemorySaver()), turn_defaults(), logger)
 
 
 async def _shown(response: httpx.Response, text: str) -> None:
@@ -119,7 +115,7 @@ async def test_a_client_disconnect_stops_the_agents_the_turn_asked(logger) -> No
         controller = StreamAgentController(
             _supervisor(peers, logger), open_conversations(), QueueTurnEventStream, logger
         )
-        app = fastapi_api(logger, lambda: controller, NoModels)
+        app = fastapi_api(logger, lambda: controller)
 
         async with running_server(app) as base_url:
             async with httpx.AsyncClient(base_url=base_url, headers=SIGNED_IN) as client:

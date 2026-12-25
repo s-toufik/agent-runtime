@@ -7,7 +7,6 @@ from agent_runtime.adapter.outbound.llm.langchain.dto import PlanDto
 from agent_runtime.adapter.outbound.llm.langchain.model_call import invoke_structured
 from agent_runtime.adapter.outbound.llm.langchain.prompts.plan import plan_system_prompt
 from agent_runtime.adapter.outbound.llm.langchain.prompts.prompt_book import PromptBook
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
 from agent_runtime.domain.agent.peer_agent import PeerAgent
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
@@ -47,7 +46,7 @@ class LangChainPlanner:
             system, conversation, budget, [HumanMessage(content=turn.request)]
         )
         self._logger.debug("Calling the plan model")
-        model = self._models.for_role(AgentRole.PLAN, turn.model)
+        model = self._models.for_model(turn.model)
         planned: PlanDto | None = await invoke_structured(model, PlanDto, messages)
         if planned is None:
             self._logger.warning("The plan could not be read")

@@ -7,7 +7,6 @@ from agent_runtime.domain.a2a.turn_options import (
     AUTO_APPROVE_KEY,
     MODEL_KEY,
     TURN_OPTIONS_URI,
-    TurnOptions,
 )
 
 __all__ = [
@@ -19,8 +18,8 @@ __all__ = [
 ]
 
 DESCRIPTION: str = (
-    f"Message metadata the agent reads. '{MODEL_KEY}': the model of the turn, one of "
-    f"params.models (default: params.defaultModel). '{AUTO_APPROVE_KEY}': true runs a plan "
+    f"Message metadata the agent reads. '{MODEL_KEY}': the model of the turn, one the LLM "
+    f"gateway serves (default: the agent's default). '{AUTO_APPROVE_KEY}': true runs a plan "
     "without waiting for a 'yes' in the same task."
 )
 
@@ -31,10 +30,8 @@ class RequestedOptions:
     auto_approve: bool = False
 
 
-def turn_options_extension(options: TurnOptions) -> AgentExtension:
-    extension = AgentExtension(uri=TURN_OPTIONS_URI, description=DESCRIPTION, required=False)
-    extension.params.update({"models": list(options.models), "defaultModel": options.default_model})
-    return extension
+def turn_options_extension() -> AgentExtension:
+    return AgentExtension(uri=TURN_OPTIONS_URI, description=DESCRIPTION, required=False)
 
 
 def requested_options(metadata: dict[str, Any]) -> RequestedOptions:
