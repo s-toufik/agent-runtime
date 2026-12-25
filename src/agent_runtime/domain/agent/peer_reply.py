@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from agent_runtime.domain.turn.model_choice import ModelChoice
+
 
 class PeerOutcome(StrEnum):
     ANSWERED = "answered"
@@ -15,7 +17,7 @@ class PeerRequest:
     agent: str
     message: str
     conversation: str
-    model: str
+    model: ModelChoice
 
 
 @dataclass(frozen=True, slots=True)

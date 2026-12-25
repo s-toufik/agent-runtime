@@ -19,6 +19,7 @@ from agent_runtime.domain.exception.agent_unavailable_exception import (
     AgentUnavailableException,
 )
 from agent_runtime.domain.exception.model_rejected_exception import ModelRejectedException
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from tests.agent_runtime.adapter.outbound.llm.langchain.fakes import FakeLLM
 
 CONNECTOR = ModelConnector(
@@ -30,21 +31,21 @@ PARAMETERS = ModelParameters(temperature=0.0, max_output_tokens=100)
 def test_chat_clients_are_built_once_per_model() -> None:
     models = ChatModels(CONNECTOR, PARAMETERS)
 
-    big = models.for_model("nvidia/big")
+    big = models.for_model(ModelChoice("nvidia/big"))
 
-    assert models.for_model("nvidia/big") is big
+    assert models.for_model(ModelChoice("nvidia/big")) is big
     assert big.model_name == "nvidia/big"  # ty: ignore[unresolved-attribute]
-    assert models.for_model("groq/small").model_name == "groq/small"  # ty: ignore[unresolved-attribute]
+    assert models.for_model(ModelChoice("groq/small")).model_name == "groq/small"  # ty: ignore[unresolved-attribute]
 
 
 def test_the_oldest_chat_client_is_dropped_once_there_are_too_many() -> None:
     models = ChatModels(CONNECTOR, PARAMETERS)
-    first = models.for_model("model-0")
+    first = models.for_model(ModelChoice("model-0"))
 
     for index in range(1, MAX_CLIENTS + 1):
-        models.for_model(f"model-{index}")
+        models.for_model(ModelChoice(f"model-{index}"))
 
-    assert models.for_model("model-0") is not first
+    assert models.for_model(ModelChoice("model-0")) is not first
 
 
 async def test_every_model_is_called_through_the_gateway_s_client() -> None:
@@ -52,7 +53,7 @@ async def test_every_model_is_called_through_the_gateway_s_client() -> None:
     models = ChatModels(CONNECTOR, PARAMETERS, client)
 
     for name in ("nvidia/big", "google/small"):
-        model = models.for_model(name)
+        model = models.for_model(ModelChoice(name))
         assert model.http_async_client is client  # ty: ignore[missing-attribute]
         assert str(model.openai_api_base) == "http://llm-gateway:4000/v1"  # ty: ignore[missing-attribute]
     await client.aclose()
@@ -77,7 +78,7 @@ async def test_a_model_server_that_never_answers_makes_the_agent_unavailable() -
         raise httpx.ReadTimeout("no answer", request=request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(silent)) as client:
-        model = LLMChat(CONNECTOR, PARAMETERS, "m", client).create_chat_client()
+        model = LLMChat(CONNECTOR, PARAMETERS, ModelChoice("m"), client).create_chat_client()
 
         with pytest.raises(AgentUnavailableException):
             await invoke(model, [HumanMessage(content="hi")])

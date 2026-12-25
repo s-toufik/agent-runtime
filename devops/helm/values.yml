@@ -7,7 +7,7 @@ env:
   OTEL_METRIC_EXPORT_INTERVAL: "5000"
   AGENT_ANSWER_DELIVERY: stream
   MAX_CONCURRENT_STREAMS: "200"
-  LLM_GATEWAY_URL: http://llm-gateway.llm.svc/v1
+  LLM_GATEWAY_URL: http://agent-llm.apps.svc/v1
   TOOLBOX_URL: http://agent-toolbox.apps.svc/mcp
   AGENT_OBSERVATION_URL: http://agent-observation.apps.svc
   AGENT_ANALYSIS_URL: http://agent-analysis.apps.svc

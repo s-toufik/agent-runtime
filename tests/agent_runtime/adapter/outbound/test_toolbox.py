@@ -4,6 +4,7 @@ from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.tool.tool_context import ToolContext
 from agent_runtime.domain.tool.tool_result import ToolResult
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
+from agent_runtime.domain.turn.model_choice import ModelChoice
 
 
 class EchoTool:
@@ -20,7 +21,7 @@ class BrokenTool:
         raise RuntimeError("boom")
 
 
-CONTEXT = ToolContext(conversation="conversation-1", model="m")
+CONTEXT = ToolContext(conversation="conversation-1", model=ModelChoice("m"))
 
 
 def _toolbox(logger) -> Toolbox:

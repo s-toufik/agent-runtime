@@ -12,6 +12,7 @@ from agent_runtime.domain.tool.tool_context import ToolContext
 from agent_runtime.domain.tool.tool_result import ToolResult
 from agent_runtime.domain.tool.tool_specification import ToolSpecification
 from agent_runtime.domain.turn.draft import Draft
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_defaults import TurnDefaults
@@ -121,7 +122,7 @@ class EchoExecutor:
 
 
 def turn_defaults(settings: TurnSettings | None = None) -> TurnDefaults:
-    return TurnDefaults("m", settings or TurnSettings())
+    return TurnDefaults(ModelChoice("m"), settings or TurnSettings())
 
 
 class ListEventStream:

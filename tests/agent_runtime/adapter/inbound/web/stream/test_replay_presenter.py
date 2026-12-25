@@ -4,6 +4,7 @@ from agent_runtime.adapter.inbound.web.stream.schema.message_stream_type import 
 from agent_runtime.domain.event.progress import Progress, ProgressKind
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.workflow.step import Step
@@ -22,7 +23,7 @@ def test_kept_events_replay_as_the_frames_the_stream_sent() -> None:
     frames = ReplayPresenter().present(
         (
             TurnEvent.progressed(progress),
-            TurnEvent.entering(Step.PLAN, Turn(request="hi", model="m")),
+            TurnEvent.entering(Step.PLAN, Turn(request="hi", model=ModelChoice("m"))),
             finished,
             TurnEvent.failed("boom"),
         )

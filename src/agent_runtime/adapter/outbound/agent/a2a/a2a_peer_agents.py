@@ -18,7 +18,7 @@ from pycraftcore.logger.port import Logger
 from agent_runtime.adapter.outbound.agent.a2a.peer_outcome import peer_outcome
 from agent_runtime.adapter.outbound.agent.a2a.peer_progress import peer_progress
 from agent_runtime.application.port.outbound.peer_agents import ProgressListener
-from agent_runtime.domain.a2a.turn_options import AUTO_APPROVE_KEY, MODEL_KEY
+from agent_runtime.domain.a2a.turn_options import AUTO_APPROVE_KEY, MODEL_KEY, THINKING_KEY
 from agent_runtime.domain.agent.agent_skill import AgentSkill
 from agent_runtime.domain.agent.peer_agent import PeerAgent
 from agent_runtime.domain.agent.peer_reply import PeerOutcome, PeerReply, PeerRequest
@@ -89,7 +89,11 @@ def _message(request: PeerRequest) -> A2aMessage:
     return A2aMessage(
         request.message,
         context_id=peer_context(request.conversation, request.agent),
-        metadata={AUTO_APPROVE_KEY: True, MODEL_KEY: request.model},
+        metadata={
+            AUTO_APPROVE_KEY: True,
+            MODEL_KEY: request.model.name,
+            THINKING_KEY: request.model.thinking.value,
+        },
     )
 
 

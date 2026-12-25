@@ -12,4 +12,4 @@ operation:
       max_context_tokens: 16384
       max_iterations: 20
       max_reflection_retries: 2
-      reasoning_effort: null
+      reasoning_effort: none

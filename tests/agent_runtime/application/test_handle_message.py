@@ -16,6 +16,8 @@ from agent_runtime.domain.exception.agent_unavailable_exception import (
 )
 from agent_runtime.domain.exception.model_rejected_exception import ModelRejectedException
 from agent_runtime.domain.request.agent_request import AgentRequest
+from agent_runtime.domain.turn.model_choice import ModelChoice
+from agent_runtime.domain.turn.thinking import Thinking
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 from tests.agent_runtime.application.fakes import ListEventStream, turn_defaults
@@ -45,7 +47,7 @@ async def test_the_turn_is_run_on_the_conversation_and_its_events_published(logg
 
     conversation_id, turn = runner.turns[0]
     assert conversation_id == "c1"
-    assert (turn.request, turn.model, turn.settings) == ("hello", "m", settings)
+    assert (turn.request, turn.model, turn.settings) == ("hello", ModelChoice("m"), settings)
     assert [event.kind for event in events.events] == [TurnEventKind.FINISHED]
     assert events.completed
 
@@ -56,7 +58,7 @@ async def test_the_requested_model_is_passed_on_as_it_is(logger) -> None:
 
     await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
 
-    assert runner.turns[0][1].model == "groq/gpt-oss-120b"
+    assert runner.turns[0][1].model == ModelChoice("groq/gpt-oss-120b")
 
 
 async def test_a_turn_without_a_model_runs_on_the_default_one(logger) -> None:
@@ -65,7 +67,18 @@ async def test_a_turn_without_a_model_runs_on_the_default_one(logger) -> None:
 
     await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
 
-    assert runner.turns[0][1].model == "m"
+    assert runner.turns[0][1].model == ModelChoice("m")
+
+
+async def test_the_requested_thinking_is_passed_on(logger) -> None:
+    runner = RecordingRunner()
+    request = AgentRequest(
+        message="hello", model_name="groq/gpt-oss-20b", request_id="c1", thinking=Thinking.HIGH
+    )
+
+    await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
+
+    assert runner.turns[0][1].model == ModelChoice("groq/gpt-oss-20b", Thinking.HIGH)
 
 
 async def test_an_unavailable_agent_reports_a_friendly_error(logger) -> None:

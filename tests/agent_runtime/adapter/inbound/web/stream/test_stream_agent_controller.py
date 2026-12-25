@@ -15,6 +15,7 @@ from agent_runtime.adapter.outbound.event.queue_turn_event_stream import QueueTu
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.request.agent_request import AgentRequest
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 from agent_runtime.domain.workflow.step import Step
@@ -49,7 +50,7 @@ class HangingUseCase:
 
 
 def _finished(text: str) -> TurnEvent:
-    turn = Turn(request="hi", model="m", settings=TurnSettings(max_steps=6))
+    turn = Turn(request="hi", model=ModelChoice("m"), settings=TurnSettings(max_steps=6))
     turn.finish(Answer.answered(text))
     return TurnEvent.finished(turn)
 
@@ -59,7 +60,7 @@ async def _drain(stream: AsyncIterator[bytes]) -> list[str]:
 
 
 async def test_a_turn_streams_its_status_then_the_answer_then_complete(logger) -> None:
-    turn = Turn(request="hi", model="m")
+    turn = Turn(request="hi", model=ModelChoice("m"))
     events = [
         TurnEvent.entering(Step.UNDERSTAND, turn),
         TurnEvent.answer_delta("Hel"),
