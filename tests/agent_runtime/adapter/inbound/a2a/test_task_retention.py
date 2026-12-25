@@ -76,6 +76,7 @@ async def test_the_cleanup_keeps_running_after_a_failure(logger) -> None:
     while len(logger.messages("warning")) < 2:
         await asyncio.sleep(0.01)
     running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
 
     assert all("cleanup failed" in message for message in logger.messages("warning"))
     await engine.dispose()
