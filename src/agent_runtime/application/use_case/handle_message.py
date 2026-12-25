@@ -65,7 +65,7 @@ class HandleMessage:
         try:
             turn = Turn(
                 request=request.message,
-                model=self._defaults.model_for(request.model_name),
+                model=self._defaults.choice(request.model_name, request.thinking),
                 settings=self._defaults.settings,
                 options=TurnOptions(auto_approve=request.auto_approve),
             )

@@ -8,6 +8,7 @@ from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.turn.answer import Answer
 from agent_runtime.domain.turn.draft import Draft
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
 from agent_runtime.domain.turn.plan_progress import PlanProgress
 from agent_runtime.domain.turn.turn import Turn
@@ -34,13 +35,15 @@ def _frames(chunks: list[bytes]) -> list[tuple[str, dict]]:
     ],
 )
 def test_visible_steps_become_a_status(step: Step, status: str) -> None:
-    frames = _frames(PRESENTER.present(TurnEvent.entering(step, Turn("hi", "m")), "c1"))
+    frames = _frames(
+        PRESENTER.present(TurnEvent.entering(step, Turn("hi", ModelChoice("m"))), "c1")
+    )
 
     assert frames == [("status", {"type": "status", "content": status})]
 
 
 def test_running_tools_names_them() -> None:
-    turn = Turn("hi", "m")
+    turn = Turn("hi", ModelChoice("m"))
     turn.drafted(Draft("", (ToolCall("1", "echo"), ToolCall("2", "file_reader"))))
 
     frames = _frames(PRESENTER.present(TurnEvent.entering(Step.RUN_TOOLS, turn), "c1"))
@@ -50,11 +53,11 @@ def test_running_tools_names_them() -> None:
 
 @pytest.mark.parametrize("step", [Step.ACT, Step.FEEDBACK, Step.FINISH, Step.SUMMARIZE])
 def test_other_steps_run_silently(step: Step) -> None:
-    assert PRESENTER.present(TurnEvent.entering(step, Turn("hi", "m")), "c1") == []
+    assert PRESENTER.present(TurnEvent.entering(step, Turn("hi", ModelChoice("m"))), "c1") == []
 
 
 def _finished() -> TurnEvent:
-    turn = Turn("hi", "m", settings=TurnSettings(max_steps=6))
+    turn = Turn("hi", ModelChoice("m"), settings=TurnSettings(max_steps=6))
     turn.drafted(Draft("hello"))
     turn.finish(Answer.answered("hello"))
     return TurnEvent.finished(turn)
@@ -75,7 +78,7 @@ def test_the_answer_is_sent_as_the_final_event_with_its_metadata() -> None:
 
 
 def test_a_paused_plan_is_flagged_as_resumable_in_the_metadata() -> None:
-    turn = Turn("hi", "m")
+    turn = Turn("hi", ModelChoice("m"))
     turn.finish(Answer.plan_unfinished(PlanProgress(Plan("t", (PlannedStep("x", "echo"),)), 0)))
 
     final = _frames(PRESENTER.present(TurnEvent.finished(turn), "c1"))[0][1]
@@ -85,7 +88,7 @@ def test_a_paused_plan_is_flagged_as_resumable_in_the_metadata() -> None:
 
 
 def test_a_plan_awaiting_approval_tells_the_user_how_to_approve_it() -> None:
-    turn = Turn("hi", "m")
+    turn = Turn("hi", ModelChoice("m"))
     turn.finish(Answer.approval_request(Plan("task", (PlannedStep("echo", "echo"),))))
 
     final = _frames(PRESENTER.present(TurnEvent.finished(turn), "c1"))[0][1]
@@ -131,7 +134,7 @@ def test_progress_is_its_own_event_with_the_progress_as_json() -> None:
 
 
 def test_delegating_is_said_in_words() -> None:
-    turn = Turn("hi", "m")
+    turn = Turn("hi", ModelChoice("m"))
     turn.drafted(Draft("", (ToolCall("1", "delegate_tasks"),)))
 
     frames = _frames(PRESENTER.present(TurnEvent.entering(Step.RUN_TOOLS, turn), "c1"))

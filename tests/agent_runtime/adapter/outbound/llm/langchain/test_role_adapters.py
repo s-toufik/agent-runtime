@@ -32,6 +32,7 @@ from agent_runtime.domain.tool.tool_specification import ToolSpecification
 from agent_runtime.domain.turn.action import Action
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.intent import Intent
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
 from agent_runtime.domain.turn.prior_run import PriorRun
 from agent_runtime.domain.turn.understanding import Understanding
@@ -87,7 +88,7 @@ async def test_the_classifier_reads_the_history_the_pending_plan_and_the_message
     ).understand(conversation, turn(None))
 
     assert understood == Understanding(Intent.PLAN_APPROVAL, "yes")
-    assert fake.requested == ["m"]
+    assert fake.requested == [ModelChoice("m")]
     prompt = llm.prompt()
     assert "User: what is VaR?\nAssistant: A quantile." in prompt
     assert PLAN.render() in prompt
@@ -125,7 +126,7 @@ async def test_the_planner_revises_the_pending_plan_and_ends_on_the_request(logg
     assert plan == Plan(
         "the query", (PlannedStep("echo hi", "echo"), PlannedStep("sum up")), "A greeting."
     )
-    assert fake.requested == ["m"]
+    assert fake.requested == [ModelChoice("m")]
     system = llm.calls[0][0]
     assert isinstance(system, SystemMessage) and PLAN.render() in str(system.content)
     assert "- echo()\n  Echoes." in str(system.content)
@@ -285,7 +286,7 @@ async def test_the_reviewer_judges_the_draft_against_the_evidence_and_the_exchan
     verdict = await LangChainReviewer(models, logger, prompts=PROMPTS).review(_talked(), current)
 
     assert verdict == Verdict(VerdictAction.RETRY, "wrong total")
-    assert fake.requested == ["m"]
+    assert fake.requested == [ModelChoice("m")]
     prompt = llm.prompt()
     assert "User: what is VaR?\nAssistant: A quantile.\nUser: msg" in prompt
     assert "- the count" in prompt and "✓ 1. count (tool: echo)" in prompt
@@ -359,7 +360,7 @@ async def test_the_summarizer_merges_the_summary_with_the_older_messages(logger)
     )
 
     assert summary == "merged"
-    assert fake.requested == ["m"]
+    assert fake.requested == [ModelChoice("m")]
     assert "before" in llm.prompt() and "Assistant: A quantile." in llm.prompt()
 
 

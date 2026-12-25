@@ -83,4 +83,5 @@ def _request(context: RequestContext, text: str, context_id: str) -> A2aTaskRequ
         context_id=context_id,
         model_name=options.model,
         auto_approve=options.auto_approve,
+        thinking=options.thinking,
     )

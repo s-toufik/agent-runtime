@@ -18,6 +18,7 @@ from agent_runtime.domain.event.turn_event import TurnEventKind
 from agent_runtime.domain.turn.answer import Answer
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.intent import Intent
+from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.understanding import Understanding
 from agent_runtime.domain.workflow.step import Step
@@ -50,7 +51,7 @@ def test_a_node_refuses_the_handler_of_another_step() -> None:
 
 async def test_a_node_delegates_to_its_handler_and_hands_back_the_state() -> None:
     handler = RecordingHandler(Step.ACT)
-    state = CODEC.encode(Conversation("c1"), Turn("hi", "m"))
+    state = CODEC.encode(Conversation("c1"), Turn("hi", ModelChoice("m")))
 
     new_state = await ActNode(handler, CODEC, RecordingEvents())(state)
 
@@ -62,7 +63,7 @@ async def test_a_node_announces_its_step_before_running_it() -> None:
     events = RecordingEvents()
 
     await ActNode(RecordingHandler(Step.ACT), CODEC, events)(
-        CODEC.encode(Conversation("c1"), Turn("hi", "m"))
+        CODEC.encode(Conversation("c1"), Turn("hi", ModelChoice("m")))
     )
 
     assert [(event.kind, event.step) for event in events.published] == [
@@ -72,7 +73,7 @@ async def test_a_node_announces_its_step_before_running_it() -> None:
 
 async def test_a_node_runs_its_step_in_a_span_of_its_own(spans) -> None:
     await ActNode(RecordingHandler(Step.ACT), CODEC, RecordingEvents())(
-        CODEC.encode(Conversation("c1"), Turn("hi", "m"))
+        CODEC.encode(Conversation("c1"), Turn("hi", ModelChoice("m")))
     )
 
     [span] = spans.get_finished_spans()
@@ -115,7 +116,7 @@ def test_the_end_of_the_policy_is_the_end_of_the_graph() -> None:
 
 
 async def test_the_router_asks_the_policy_with_the_domain_turn() -> None:
-    turn = Turn("the numbers", "m")
+    turn = Turn("the numbers", ModelChoice("m"))
     turn.understood(Understanding(Intent.AMBIGUOUS, "?", clarification_question="Which?"))
     state = CODEC.encode(Conversation("c1"), turn)
     router = PolicyRouter(POLICY, CODEC)

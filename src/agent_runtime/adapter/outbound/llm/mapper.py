@@ -5,8 +5,9 @@ from pycraftcore.application_configuration.model import ApiConnector, ApiOperati
 from pycraftcore.authentication.model.token_auth import TokenAuth
 from pydantic import SecretStr
 
-from agent_runtime.adapter.outbound.llm.enum.reasoning_effort import ReasoningEffort
 from agent_runtime.adapter.outbound.llm.schema import ModelConnector, ModelParameters
+from agent_runtime.domain.turn.model_choice import ModelChoice
+from agent_runtime.domain.turn.thinking import Thinking
 from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 
@@ -31,14 +32,16 @@ class LlmOperationMapper:
         return ModelParameters(
             temperature=cast(float, parameters.get("temperature", 0.0)),
             max_output_tokens=self._output_tokens(),
-            reasoning_effort=_reasoning_effort(parameters.get("reasoning_effort")),
             stream_usage=_stream_usage(),
         )
 
     def turn_defaults(self) -> TurnDefaults:
         parameters = self._operation.parameters
         return TurnDefaults(
-            model=str(parameters.get("model") or ""),
+            model=ModelChoice(
+                str(parameters.get("model") or ""),
+                Thinking(str(parameters.get("reasoning_effort") or Thinking.NONE)),
+            ),
             settings=TurnSettings(
                 max_steps=cast(int, parameters.get("max_iterations", 10)),
                 max_retries=cast(int, parameters.get("max_reflection_retries", 2)),
@@ -53,10 +56,6 @@ class LlmOperationMapper:
 
 def _stream_usage() -> bool:
     return os.getenv("LLM_STREAM_USAGE", "true").strip().lower() == "true"
-
-
-def _reasoning_effort(value: object) -> ReasoningEffort | None:
-    return ReasoningEffort(str(value)) if value else None
 
 
 def connector_api_key(connector: ApiConnector) -> str | None:

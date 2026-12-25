@@ -1,16 +1,17 @@
 from dataclasses import dataclass
 
+from agent_runtime.domain.turn.model_choice import ModelChoice
+from agent_runtime.domain.turn.thinking import Thinking
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 
 
 @dataclass(frozen=True, slots=True)
 class TurnDefaults:
-    model: str
+    model: ModelChoice
     settings: TurnSettings
 
-    def __post_init__(self) -> None:
-        if not self.model.strip():
-            raise ValueError("the default model is empty")
-
-    def model_for(self, requested: str) -> str:
-        return requested.strip() or self.model
+    def choice(self, model: str, thinking: Thinking | None) -> ModelChoice:
+        return ModelChoice(
+            model.strip() or self.model.name,
+            self.model.thinking if thinking is None else thinking,
+        )

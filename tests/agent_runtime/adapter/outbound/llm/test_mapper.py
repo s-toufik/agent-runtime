@@ -7,8 +7,9 @@ from pycraftcore.authentication.model.token_auth import TokenAuth
 from pycraftcore.http.enum import HttpMethod
 from pydantic import SecretStr, ValidationError
 
-from agent_runtime.adapter.outbound.llm.enum.reasoning_effort import ReasoningEffort
 from agent_runtime.adapter.outbound.llm.mapper import LlmOperationMapper
+from agent_runtime.domain.turn.model_choice import ModelChoice
+from agent_runtime.domain.turn.thinking import Thinking
 from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 
@@ -58,23 +59,34 @@ def test_defaults_every_parameter_when_absent() -> None:
 
     assert parameters.max_output_tokens == 8000
     assert parameters.temperature == 0.0
-    assert parameters.reasoning_effort is None
 
 
 def test_uses_explicit_parameters_when_present() -> None:
     parameters = LlmOperationMapper(
-        make_operation({"max_output_tokens": 500, "temperature": 0.7, "reasoning_effort": "medium"})
+        make_operation({"max_output_tokens": 500, "temperature": 0.7})
     ).parameters()
 
     assert parameters.max_output_tokens == 500
     assert parameters.temperature == 0.7
-    assert parameters.reasoning_effort is ReasoningEffort.MEDIUM
 
 
-def test_a_null_reasoning_effort_means_the_model_does_not_reason() -> None:
-    parameters = LlmOperationMapper(make_operation({"reasoning_effort": None})).parameters()
+@pytest.mark.parametrize(
+    ("configured", "thinking"),
+    [(None, Thinking.NONE), ("none", Thinking.NONE), ("high", Thinking.HIGH)],
+)
+def test_the_reasoning_effort_is_the_default_thinking(
+    configured: str | None, thinking: Thinking
+) -> None:
+    operation = make_operation({"model": "default", "reasoning_effort": configured})
 
-    assert parameters.reasoning_effort is None
+    assert LlmOperationMapper(operation).turn_defaults().model.thinking is thinking
+
+
+def test_an_unknown_reasoning_effort_is_refused() -> None:
+    with pytest.raises(ValueError):
+        LlmOperationMapper(
+            make_operation({"model": "m", "reasoning_effort": "max"})
+        ).turn_defaults()
 
 
 def test_the_turn_defaults_are_the_default_model_and_the_turn_budget() -> None:
@@ -91,13 +103,13 @@ def test_the_turn_defaults_are_the_default_model_and_the_turn_budget() -> None:
     ).turn_defaults()
 
     assert defaults == TurnDefaults(
-        "default",
+        ModelChoice("default"),
         TurnSettings(max_steps=3, max_retries=1, context_tokens=2_000, output_tokens=500),
     )
 
 
 def test_an_operation_without_a_default_model_is_refused() -> None:
-    with pytest.raises(ValueError, match="default model"):
+    with pytest.raises(ValueError, match="model name"):
         LlmOperationMapper(make_operation({})).turn_defaults()
 
 
