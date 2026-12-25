@@ -1,13 +1,16 @@
+import pytest
 from pycraftcore.application_configuration.enum import ConnectorType, OperationType
 from pycraftcore.application_configuration.model import ApiConnector, ApiOperation
 from pycraftcore.authentication import NoAuth
 from pycraftcore.authentication.model.auth_type import AuthType
 from pycraftcore.authentication.model.token_auth import TokenAuth
 from pycraftcore.http.enum import HttpMethod
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from agent_runtime.adapter.outbound.llm.enum.reasoning_effort import ReasoningEffort
-from agent_runtime.adapter.outbound.llm.mapper import ModelSettingsMapper
+from agent_runtime.adapter.outbound.llm.mapper import LlmOperationMapper
+from agent_runtime.domain.turn.turn_defaults import TurnDefaults
+from agent_runtime.domain.turn.turn_settings import TurnSettings
 
 
 def make_operation(parameters: dict, auth: NoAuth | TokenAuth | None = None) -> ApiOperation:
@@ -20,7 +23,7 @@ def make_operation(parameters: dict, auth: NoAuth | TokenAuth | None = None) -> 
         retry=1,
     )
     return ApiOperation(
-        name="gpt-llm_model",
+        name="llm",
         type=OperationType.api,
         connector=connector,
         endpoint="/chat",
@@ -30,7 +33,7 @@ def make_operation(parameters: dict, auth: NoAuth | TokenAuth | None = None) -> 
 
 
 def test_maps_the_connector_base_url_and_a_placeholder_api_key() -> None:
-    connector, _ = ModelSettingsMapper(make_operation({}))()
+    connector = LlmOperationMapper(make_operation({})).connector()
 
     assert connector.base_url == "http://example.com"
     assert isinstance(connector.api_key, SecretStr)
@@ -38,50 +41,69 @@ def test_maps_the_connector_base_url_and_a_placeholder_api_key() -> None:
 
 
 def test_the_connector_timeout_bounds_every_model_request() -> None:
-    connector, _ = ModelSettingsMapper(make_operation({}))()
+    connector = LlmOperationMapper(make_operation({})).connector()
 
     assert connector.timeout_seconds == 10
 
 
 def test_a_token_connector_passes_its_key_to_the_model_client() -> None:
     auth = TokenAuth(type=AuthType.token, key_name="apikey", key_value="sk-test")
-    connector, _ = ModelSettingsMapper(make_operation({}, auth))()
+    connector = LlmOperationMapper(make_operation({}, auth)).connector()
 
     assert connector.api_key.get_secret_value() == "sk-test"
 
 
 def test_defaults_every_parameter_when_absent() -> None:
-    _, parameters = ModelSettingsMapper(make_operation({}))()
+    parameters = LlmOperationMapper(make_operation({})).parameters()
 
-    assert parameters.model_name == "gpt-llm_model"
     assert parameters.max_output_tokens == 8000
-    assert parameters.max_context_tokens == 8000
     assert parameters.temperature == 0.0
-    assert parameters.max_iterations == 10
     assert parameters.reasoning_effort is None
 
 
 def test_uses_explicit_parameters_when_present() -> None:
-    _, parameters = ModelSettingsMapper(
-        make_operation(
-            {
-                "max_output_tokens": 500,
-                "max_context_tokens": 2_000,
-                "temperature": 0.7,
-                "max_iterations": 3,
-                "reasoning_effort": "medium",
-            }
-        )
-    )()
+    parameters = LlmOperationMapper(
+        make_operation({"max_output_tokens": 500, "temperature": 0.7, "reasoning_effort": "medium"})
+    ).parameters()
 
     assert parameters.max_output_tokens == 500
-    assert parameters.max_context_tokens == 2_000
     assert parameters.temperature == 0.7
-    assert parameters.max_iterations == 3
     assert parameters.reasoning_effort is ReasoningEffort.MEDIUM
 
 
 def test_a_null_reasoning_effort_means_the_model_does_not_reason() -> None:
-    _, parameters = ModelSettingsMapper(make_operation({"reasoning_effort": None}))()
+    parameters = LlmOperationMapper(make_operation({"reasoning_effort": None})).parameters()
 
     assert parameters.reasoning_effort is None
+
+
+def test_the_turn_defaults_are_the_default_model_and_the_turn_budget() -> None:
+    defaults = LlmOperationMapper(
+        make_operation(
+            {
+                "model": "default",
+                "max_output_tokens": 500,
+                "max_context_tokens": 2_000,
+                "max_iterations": 3,
+                "max_reflection_retries": 1,
+            }
+        )
+    ).turn_defaults()
+
+    assert defaults == TurnDefaults(
+        "default",
+        TurnSettings(max_steps=3, max_retries=1, context_tokens=2_000, output_tokens=500),
+    )
+
+
+def test_an_operation_without_a_default_model_is_refused() -> None:
+    with pytest.raises(ValueError, match="default model"):
+        LlmOperationMapper(make_operation({})).turn_defaults()
+
+
+def test_a_connector_without_a_url_is_refused() -> None:
+    operation = make_operation({})
+    operation.connector.base_url = "  "
+
+    with pytest.raises(ValidationError):
+        LlmOperationMapper(operation).connector()

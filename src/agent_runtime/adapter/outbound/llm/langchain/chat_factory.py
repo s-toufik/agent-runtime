@@ -10,17 +10,19 @@ class LLMChat:
         self,
         model_connector: ModelConnector,
         model_parameters: ModelParameters,
+        model: str,
         async_client: AsyncClient | None = None,
     ) -> None:
         self._model_connector = model_connector
         self._model_parameters = model_parameters
+        self._model = model
         self._async_client = async_client
 
     def create_chat_client(self) -> ChatOpenAI:
         return ChatOpenAI(
             base_url=self._model_connector.base_url,
             api_key=self._model_connector.api_key,
-            model=self._model_parameters.model_name,
+            model=self._model,
             http_async_client=self._async_client,
             max_tokens=self._model_parameters.max_output_tokens,
             temperature=self._model_parameters.temperature,

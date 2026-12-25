@@ -1,25 +1,31 @@
-from collections.abc import Mapping
-
 from httpx import AsyncClient
 from langchain_core.language_models import BaseChatModel
 
 from agent_runtime.adapter.outbound.llm.langchain.chat_factory import LLMChat
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole, ModelCatalog
+from agent_runtime.adapter.outbound.llm.schema import ModelConnector, ModelParameters
+
+MAX_CLIENTS: int = 32
 
 
 class ChatModels:
     def __init__(
-        self, catalog: ModelCatalog, http_clients: Mapping[str, AsyncClient] | None = None
+        self,
+        connector: ModelConnector,
+        parameters: ModelParameters,
+        http_client: AsyncClient | None = None,
     ) -> None:
-        self._catalog = catalog
-        self._http_clients = dict(http_clients or {})
-        self._clients: dict[tuple[str, str, str], BaseChatModel] = {}
+        self._connector = connector
+        self._parameters = parameters
+        self._http_client = http_client
+        self._clients: dict[str, BaseChatModel] = {}
 
-    def for_role(self, role: AgentRole, model: str) -> BaseChatModel:
-        connector, parameters = self._catalog.settings_for(role, model)
-        key = (connector.name, connector.base_url, parameters.model_dump_json())
-        if key not in self._clients:
-            self._clients[key] = LLMChat(
-                connector, parameters, self._http_clients.get(connector.name)
+    def for_model(self, model: str) -> BaseChatModel:
+        client: BaseChatModel | None = self._clients.get(model)
+        if client is None:
+            if len(self._clients) >= MAX_CLIENTS:
+                self._clients.pop(next(iter(self._clients)))
+            client = LLMChat(
+                self._connector, self._parameters, model, self._http_client
             ).create_chat_client()
-        return self._clients[key]
+            self._clients[model] = client
+        return client

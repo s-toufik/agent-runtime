@@ -21,7 +21,7 @@ from tests.bootstrap.application.fastapi.support import (
     fastapi_api,
     peer_app,
 )
-from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, Models, ScriptedUseCase
+from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, ScriptedUseCase
 from tests.support.identity import SIGNED_IN, signed
 
 CONVERSATION = "0f6c2a8e-3b1d-4c55-9a77-2e4b8d1f6a90"
@@ -216,7 +216,7 @@ class _SlowToAnswer(AgentExecutor):
 async def test_a_peer_left_before_it_names_its_task_still_stops_that_task(logger) -> None:
     peer = HangingUseCase(WRITING)
     slow = _SlowToAnswer(a2a_executor(logger, peer))
-    async with _served(fastapi_api(logger, lambda: None, Models, a2a=a2a_handler(slow))) as url:
+    async with _served(fastapi_api(logger, lambda: None, a2a=a2a_handler(slow))) as url:
         peers = A2aPeerAgents({"coding": a2a_connector(url)}, logger, signed)
         asking = asyncio.create_task(peers.ask(HELLO))
         await asyncio.wait_for(slow.reached.wait(), 5)

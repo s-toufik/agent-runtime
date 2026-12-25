@@ -4,11 +4,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from agent_runtime.application.agent.activity_tracker import ActivityTracker
-from agent_runtime.application.agent.agent_models import AgentModels
 from agent_runtime.application.port.inbound.handle_message_port import (
     AGENT_UNAVAILABLE_MESSAGE,
     MODEL_REJECTED_MESSAGE,
-    UNKNOWN_MODEL_MESSAGE,
 )
 from agent_runtime.domain.conversation.transcript import Transcript
 from agent_runtime.domain.event.progress import Progress, ProgressKind
@@ -20,7 +18,7 @@ from agent_runtime.domain.exception.model_rejected_exception import ModelRejecte
 from agent_runtime.domain.request.agent_request import AgentRequest
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
-from tests.agent_runtime.application.fakes import FakeModels, ListEventStream
+from tests.agent_runtime.application.fakes import ListEventStream, turn_defaults
 from tests.support.conversations import NOW, InMemoryTranscripts
 from tests.support.workflow import handle_message
 
@@ -43,7 +41,7 @@ async def test_the_turn_is_run_on_the_conversation_and_its_events_published(logg
     runner, events = RecordingRunner(), ListEventStream()
     settings = TurnSettings(max_steps=3)
 
-    await handle_message(runner, FakeModels(settings), logger).handle(REQUEST, events)
+    await handle_message(runner, turn_defaults(settings), logger).handle(REQUEST, events)
 
     conversation_id, turn = runner.turns[0]
     assert conversation_id == "c1"
@@ -52,13 +50,20 @@ async def test_the_turn_is_run_on_the_conversation_and_its_events_published(logg
     assert events.completed
 
 
-async def test_an_agent_with_its_own_model_runs_the_turn_on_it(logger) -> None:
+async def test_the_requested_model_is_passed_on_as_it_is(logger) -> None:
     runner = RecordingRunner()
-    request = AgentRequest(message="hello", model_name="chosen in the menu", request_id="c1")
+    request = AgentRequest(message="hello", model_name="groq/gpt-oss-120b", request_id="c1")
 
-    await handle_message(runner, AgentModels(FakeModels(), "m"), logger).handle(
-        request, ListEventStream()
-    )
+    await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
+
+    assert runner.turns[0][1].model == "groq/gpt-oss-120b"
+
+
+async def test_a_turn_without_a_model_runs_on_the_default_one(logger) -> None:
+    runner = RecordingRunner()
+    request = AgentRequest(message="hello", model_name="", request_id="c1")
+
+    await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
 
     assert runner.turns[0][1].model == "m"
 
@@ -67,7 +72,7 @@ async def test_an_unavailable_agent_reports_a_friendly_error(logger) -> None:
     events = ListEventStream()
     runner = RecordingRunner(AgentUnavailableException("llm down"))
 
-    await handle_message(runner, FakeModels(), logger).handle(REQUEST, events)
+    await handle_message(runner, turn_defaults(), logger).handle(REQUEST, events)
 
     assert events.events == [TurnEvent.failed(AGENT_UNAVAILABLE_MESSAGE)]
     assert events.completed
@@ -76,7 +81,7 @@ async def test_an_unavailable_agent_reports_a_friendly_error(logger) -> None:
 async def test_any_other_failure_reports_the_trace(logger) -> None:
     events = ListEventStream()
 
-    await handle_message(RecordingRunner(RuntimeError("boom")), FakeModels(), logger).handle(
+    await handle_message(RecordingRunner(RuntimeError("boom")), turn_defaults(), logger).handle(
         REQUEST, events
     )
 
@@ -85,26 +90,11 @@ async def test_any_other_failure_reports_the_trace(logger) -> None:
     assert logger.messages("error")
 
 
-async def test_an_unknown_model_is_reported_without_running_a_turn(logger) -> None:
-    runner, events = RecordingRunner(), ListEventStream()
-    request = AgentRequest(message="hello", model_name="unknown", request_id="c1")
-
-    await handle_message(runner, FakeModels(), logger).handle(request, events)
-
-    assert runner.turns == []
-    assert events.events == [
-        TurnEvent.failed(UNKNOWN_MODEL_MESSAGE.format(reason="Unknown model 'unknown'"))
-    ]
-    assert events.events[0].error == "Unknown model 'unknown': pick one of the available models."
-    assert logger.messages("warning") and not logger.messages("error")
-    assert events.completed
-
-
 async def test_a_rejected_model_request_reports_a_short_error_and_logs_the_trace(logger) -> None:
     events = ListEventStream()
     runner = RecordingRunner(ModelRejectedException("404 page not found"))
 
-    await handle_message(runner, FakeModels(), logger).handle(REQUEST, events)
+    await handle_message(runner, turn_defaults(), logger).handle(REQUEST, events)
 
     assert events.events == [
         TurnEvent.failed(MODEL_REJECTED_MESSAGE.format(reason="404 page not found"))
@@ -118,13 +108,15 @@ async def test_the_auto_approve_choice_reaches_the_turn(logger) -> None:
     runner = RecordingRunner()
     request = AgentRequest(message="go", model_name="m", request_id="c1", auto_approve=True)
 
-    await handle_message(runner, FakeModels(), logger).handle(request, ListEventStream())
+    await handle_message(runner, turn_defaults(), logger).handle(request, ListEventStream())
 
     assert runner.turns[0][1].options.auto_approve is True
 
 
 async def test_a_finished_turn_is_logged_with_its_outcome_and_duration(logger) -> None:
-    await handle_message(RecordingRunner(), FakeModels(), logger).handle(REQUEST, ListEventStream())
+    await handle_message(RecordingRunner(), turn_defaults(), logger).handle(
+        REQUEST, ListEventStream()
+    )
 
     [finished] = logger.messages("info")
     assert finished.startswith("turn finished: no answer, 0/")
@@ -140,7 +132,7 @@ class _EndlessRunner:
 async def test_a_cancelled_turn_is_logged_and_still_cancelled(logger) -> None:
     events = ListEventStream()
     task = asyncio.create_task(
-        handle_message(_EndlessRunner(), FakeModels(), logger).handle(REQUEST, events)
+        handle_message(_EndlessRunner(), turn_defaults(), logger).handle(REQUEST, events)
     )
     await asyncio.sleep(0)
 
@@ -165,7 +157,7 @@ OWNED = AgentRequest(message="plan dinner", model_name="m", request_id="c1", own
 async def test_a_person_s_turn_is_kept_in_their_transcript(logger) -> None:
     transcripts = InMemoryTranscripts()
 
-    await handle_message(_ProgressingRunner(), FakeModels(), logger, transcripts).handle(
+    await handle_message(_ProgressingRunner(), turn_defaults(), logger, transcripts).handle(
         OWNED, ListEventStream()
     )
 
@@ -187,7 +179,7 @@ async def test_a_person_s_turn_is_kept_in_their_transcript(logger) -> None:
 async def test_a_turn_without_an_owner_keeps_no_transcript(logger) -> None:
     transcripts = InMemoryTranscripts()
 
-    await handle_message(RecordingRunner(), FakeModels(), logger, transcripts).handle(
+    await handle_message(RecordingRunner(), turn_defaults(), logger, transcripts).handle(
         REQUEST, ListEventStream()
     )
 
@@ -197,7 +189,7 @@ async def test_a_turn_without_an_owner_keeps_no_transcript(logger) -> None:
 async def test_a_cancelled_turn_is_kept_as_stopped(logger) -> None:
     transcripts = InMemoryTranscripts()
     task = asyncio.create_task(
-        handle_message(_EndlessRunner(), FakeModels(), logger, transcripts).handle(
+        handle_message(_EndlessRunner(), turn_defaults(), logger, transcripts).handle(
             OWNED, ListEventStream()
         )
     )
@@ -216,7 +208,7 @@ async def test_a_transcript_that_cannot_be_kept_does_not_fail_the_turn(logger) -
     events = ListEventStream()
 
     await handle_message(
-        RecordingRunner(), FakeModels(), logger, InMemoryTranscripts(someone_else)
+        RecordingRunner(), turn_defaults(), logger, InMemoryTranscripts(someone_else)
     ).handle(OWNED, events)
 
     assert [event.kind for event in events.events] == [TurnEventKind.FINISHED]
@@ -227,7 +219,7 @@ async def test_a_transcript_that_cannot_be_kept_does_not_fail_the_turn(logger) -
 async def test_a_running_turn_counts_in_the_activity(logger) -> None:
     activity = ActivityTracker()
     task = asyncio.create_task(
-        handle_message(_EndlessRunner(), FakeModels(), logger, activity=activity).handle(
+        handle_message(_EndlessRunner(), turn_defaults(), logger, activity=activity).handle(
             REQUEST, ListEventStream()
         )
     )

@@ -16,7 +16,6 @@ from agent_runtime.adapter.outbound.llm.langchain.prompts.context import (
 )
 from agent_runtime.adapter.outbound.llm.langchain.prompts.prompt_book import PromptBook
 from agent_runtime.adapter.outbound.llm.langchain.token_counter import count_tokens
-from agent_runtime.adapter.outbound.llm.model_catalog import AgentRole
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.understanding import Understanding
@@ -50,6 +49,6 @@ class LangChainIntentClassifier:
             ),
         ]
         self._logger.debug("Calling the context model")
-        model = self._models.for_role(AgentRole.CONTEXT, turn.model)
+        model = self._models.for_model(turn.model)
         understood = await invoke_structured(model, UnderstandingDto, messages)
         return understood.to_domain() if understood else None

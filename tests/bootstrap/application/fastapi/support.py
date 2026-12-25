@@ -23,9 +23,7 @@ from agent_runtime.application.agent.activity_tracker import ActivityTracker
 from agent_runtime.application.agent.peer_directory import PeerDirectory
 from agent_runtime.application.port.inbound.handle_message_port import HandleMessagePort
 from agent_runtime.application.port.inbound.list_agents_port import ListAgentsPort
-from agent_runtime.application.port.inbound.list_models_port import ListModelsPort
 from agent_runtime.application.use_case.delete_conversation import DeleteConversation
-from agent_runtime.application.use_case.describe_a2a_options import DescribeA2aOptions
 from agent_runtime.application.use_case.get_activity import GetActivity
 from agent_runtime.application.use_case.get_conversation import GetConversation
 from agent_runtime.application.use_case.list_agents import ListAgents
@@ -33,7 +31,6 @@ from agent_runtime.application.use_case.list_conversations import ListConversati
 from agent_runtime.application.use_case.run_a2a_task import RunA2aTask
 from agent_runtime.domain.agent.agent_routes import AgentRoutes
 from bootstrap.application.fastapi.fastapi_api import create_fastapi_api
-from tests.support.a2a import Models
 from tests.support.agents import AGENT
 from tests.support.conversations import InMemoryConversationMemory, InMemoryTranscripts
 from tests.support.identity import AcceptingTokens
@@ -59,7 +56,6 @@ def a2a_handler(executor: AgentExecutor, card: AgentCard = CARD) -> RequestHandl
 def fastapi_api(
     logger: Logger,
     agent: Callable[[], StreamAgentController],
-    models: Callable[[], ListModelsPort],
     a2a: RequestHandler | None = None,
     card: AgentCard = CARD,
     routes: AgentRoutes | None = None,
@@ -76,7 +72,6 @@ def fastapi_api(
         ApiSettings(title="agent-runtime"),
         lifespan=nothing,
         agent=agent,
-        models=models,
         agents=agents or (lambda: ListAgents(AGENT, PeerDirectory())),
         activity=lambda: GetActivity(tracker),
         conversations=lambda: ListConversations(kept),
@@ -86,7 +81,6 @@ def fastapi_api(
         ),
         a2a_handler=a2a or a2a_handler(IdleExecutor(), card),
         agent_card=card,
-        a2a_options=lambda: DescribeA2aOptions(models()),
         routes=routes or AgentRoutes(),
         verifier=verifier or AcceptingTokens(),
         required_role=required_role,
@@ -96,14 +90,12 @@ def fastapi_api(
 
 
 def a2a_executor(logger: Logger, handle_message: HandleMessagePort) -> A2aAgentExecutor:
-    run_task = RunA2aTask(handle_message, QueueTurnEventStream, Models())
+    run_task = RunA2aTask(handle_message, QueueTurnEventStream)
     return A2aAgentExecutor(lambda: run_task, logger)
 
 
 def peer_app(logger: Logger, handle_message: HandleMessagePort) -> FastAPI:
-    return fastapi_api(
-        logger, lambda: None, Models, a2a=a2a_handler(a2a_executor(logger, handle_message))
-    )
+    return fastapi_api(logger, lambda: None, a2a=a2a_handler(a2a_executor(logger, handle_message)))
 
 
 def a2a_connector(url: str = "http://chat") -> A2aConnector:
