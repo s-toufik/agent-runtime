@@ -29,6 +29,8 @@ def answer_metadata(event: TurnEvent) -> dict[str, str]:
         fields["output_tokens"] = str(usage.output_tokens)
     if event.model:
         fields["model"] = event.model
+    if not event.answered_by.is_empty:
+        fields["answered_by"] = ", ".join(event.answered_by.models)
     if answer is not None:
         fields["outcome"] = str(answer.outcome)
     if answer is not None and answer.resumable:

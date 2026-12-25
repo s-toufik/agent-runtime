@@ -3,6 +3,7 @@ from typing import Any
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.token_usage import TokenUsage
 
@@ -21,6 +22,7 @@ class TurnEventCodec:
                     "model": event.model,
                     "tools": list(event.tools),
                     "usage": _usage(event.usage),
+                    "answered_by": list(event.answered_by.models),
                     "duration_ms": event.duration_ms,
                 }
             case TurnEventKind.FAILED:
@@ -43,6 +45,7 @@ class TurnEventCodec:
                     model=str(fields.get("model", "")),
                     tools=tuple(str(tool) for tool in fields.get("tools", ())),
                     usage=_to_usage(fields.get("usage")),
+                    answered_by=AnsweredBy.of(str(m) for m in fields.get("answered_by") or ()),
                     duration_ms=int(fields.get("duration_ms", 0)),
                 )
             case TurnEventKind.FAILED:

@@ -15,8 +15,10 @@ from pycraftcore.a2a.adapter import SdkA2aClient
 from pycraftcore.application_configuration.model import A2aConnector
 from pycraftcore.logger.port import Logger
 
+from agent_runtime.adapter.outbound.agent.a2a.peer_answered_by import peer_answered_by
 from agent_runtime.adapter.outbound.agent.a2a.peer_outcome import peer_outcome
 from agent_runtime.adapter.outbound.agent.a2a.peer_progress import peer_progress
+from agent_runtime.application.port.outbound.answered_by_recorder import AnsweredByRecorder
 from agent_runtime.application.port.outbound.peer_agents import ProgressListener
 from agent_runtime.domain.a2a.turn_options import AUTO_APPROVE_KEY, MODEL_KEY, THINKING_KEY
 from agent_runtime.domain.agent.agent_skill import AgentSkill
@@ -33,10 +35,12 @@ class A2aPeerAgents:
         connectors: Mapping[str, A2aConnector],
         logger: Logger,
         http_client: Callable[[A2aConnector], httpx.AsyncClient] | None = None,
+        answered_by: AnsweredByRecorder | None = None,
     ) -> None:
         self._connectors = {name: c for name, c in connectors.items() if c.base_url.strip()}
         self._logger = logger
         self._http_client = http_client or _http_client
+        self._answered_by = answered_by
         self._clients: dict[str, SdkA2aClient] = {}
 
     @property
@@ -58,7 +62,7 @@ class A2aPeerAgents:
     ) -> PeerReply:
         try:
             reply: A2aReply = await self._client(request.agent).send(
-                _message(request), _listener(progress)
+                _message(request), self._listener(progress)
             )
         except Exception as exception:
             self._logger.warning(f"Agent '{request.agent}' did not answer: {exception}")
@@ -71,6 +75,17 @@ class A2aPeerAgents:
         for client in self._clients.values():
             await client.close()
         self._clients.clear()
+
+    def _listener(self, progress: ProgressListener | None) -> A2aUpdateListener:
+        async def listen(update: A2aUpdate) -> None:
+            if self._answered_by is not None:
+                for model in peer_answered_by(update):
+                    self._answered_by.record(model)
+            step: Progress | None = peer_progress(update) if progress is not None else None
+            if progress is not None and step is not None:
+                await progress(step)
+
+        return listen
 
     def _client(self, name: str) -> SdkA2aClient:
         if name not in self._clients:
@@ -95,18 +110,6 @@ def _message(request: PeerRequest) -> A2aMessage:
             THINKING_KEY: request.model.thinking.value,
         },
     )
-
-
-def _listener(progress: ProgressListener | None) -> A2aUpdateListener | None:
-    if progress is None:
-        return None
-
-    async def listen(update: A2aUpdate) -> None:
-        step: Progress | None = peer_progress(update)
-        if step is not None:
-            await progress(step)
-
-    return listen
 
 
 def _http_client(connector: A2aConnector) -> httpx.AsyncClient:

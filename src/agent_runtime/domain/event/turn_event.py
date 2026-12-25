@@ -3,6 +3,7 @@ from enum import StrEnum
 
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.token_usage import TokenUsage
 from agent_runtime.domain.turn.turn import Turn
@@ -29,6 +30,7 @@ class TurnEvent:
     error: str = ""
     model: str = ""
     usage: TokenUsage | None = None
+    answered_by: AnsweredBy = field(default_factory=AnsweredBy)
     duration_ms: int = 0
     progress: Progress | None = None
 
@@ -41,7 +43,12 @@ class TurnEvent:
         )
 
     @classmethod
-    def finished(cls, turn: Turn, usage: TokenUsage | None = None) -> TurnEvent:
+    def finished(
+        cls,
+        turn: Turn,
+        usage: TokenUsage | None = None,
+        answered_by: AnsweredBy | None = None,
+    ) -> TurnEvent:
         return cls(
             TurnEventKind.FINISHED,
             answer=turn.answer,
@@ -50,6 +57,7 @@ class TurnEvent:
             model=turn.model.name,
             tools=_used_tools(turn),
             usage=usage,
+            answered_by=answered_by or AnsweredBy(),
         )
 
     @classmethod
