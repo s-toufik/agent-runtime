@@ -12,9 +12,11 @@ from pycraftcore.resilient_http.configuration import ResilientHttpSettings
 from pycraftcore.retry.configuration import RetrySettings
 from pycraftcore.telemetry.port import TelemetryProvider
 
+from agent_runtime.adapter.outbound.llm.answered_by_header import AnsweredByHeader
 from agent_runtime.adapter.outbound.llm.langchain.chat_models import ChatModels
 from agent_runtime.adapter.outbound.llm.mapper import LlmOperationMapper
 from agent_runtime.adapter.outbound.llm.retry_policy import should_retry_model_call
+from agent_runtime.application.port.outbound.answered_by_recorder import AnsweredByRecorder
 from agent_runtime.domain.turn.turn_defaults import TurnDefaults
 from bootstrap.constant import LLM_OPERATION
 
@@ -25,10 +27,12 @@ class LlmGatewayDI:
         configuration: ApplicationConfiguration,
         logger: Logger,
         telemetry: TelemetryProvider,
+        answered_by: AnsweredByRecorder,
     ) -> None:
         self._configuration = configuration
         self._logger = logger
         self._telemetry = telemetry
+        self._answered_by = answered_by
 
     @cached_property
     def turn_defaults(self) -> TurnDefaults:
@@ -40,7 +44,8 @@ class LlmGatewayDI:
 
     @cached_property
     def http_client(self) -> AsyncClient:
-        return self.transport_factory(self._operation.connector).create_async_client()
+        client = self.transport_factory(self._operation.connector).create_async_client()
+        return AnsweredByHeader(self._answered_by).listen_to(client)
 
     @cached_property
     def _operation(self) -> ApiOperation:

@@ -6,6 +6,7 @@ from agent_runtime.adapter.outbound.conversation.turn_event_codec import TurnEve
 from agent_runtime.domain.event.progress import Progress, ProgressKind
 from agent_runtime.domain.event.turn_event import TurnEvent, TurnEventKind
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.outcome import Outcome
 from agent_runtime.domain.turn.token_usage import TokenUsage
 
@@ -19,6 +20,7 @@ FINISHED = TurnEvent(
     model="qwen3-8b",
     tools=("search", "delegate_tasks"),
     usage=TokenUsage(120, 40, 160),
+    answered_by=AnsweredBy(("groq/gpt-oss-20b", "nvidia/lightning")),
     duration_ms=4200,
 )
 

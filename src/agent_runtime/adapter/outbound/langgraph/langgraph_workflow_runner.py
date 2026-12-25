@@ -6,19 +6,31 @@ from pycraftcore.logger.port import Logger
 
 from agent_runtime.adapter.outbound.langgraph.state.graph_state import GraphState
 from agent_runtime.adapter.outbound.langgraph.state.turn_state_codec import TurnStateCodec
+from agent_runtime.application.port.outbound.answered_by_recorder import (
+    AnsweredByRecorder,
+    AnsweredByScope,
+)
 from agent_runtime.application.port.outbound.usage_meter import UsageMeter, UsageScope
 from agent_runtime.domain.conversation.conversation import Conversation
 from agent_runtime.domain.event.turn_event import TurnEvent
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.token_usage import TokenUsage
 from agent_runtime.domain.turn.turn import Turn
 from agent_runtime.domain.turn.turn_settings import TurnSettings
 
 
 class LangGraphWorkflowRunner:
-    def __init__(self, graph: Any, logger: Logger, usage_meter: UsageMeter | None = None) -> None:
+    def __init__(
+        self,
+        graph: Any,
+        logger: Logger,
+        usage_meter: UsageMeter | None = None,
+        answered_by: AnsweredByRecorder | None = None,
+    ) -> None:
         self._graph = graph
         self._logger = logger
         self._usage_meter = usage_meter
+        self._answered_by = answered_by
         self._codec = TurnStateCodec()
 
     @property
@@ -31,7 +43,8 @@ class LangGraphWorkflowRunner:
 
         final: GraphState | None = None
         measure = self._usage_meter.measure() if self._usage_meter is not None else nullcontext()
-        with measure as scope:
+        recording = self._answered_by.scope() if self._answered_by is not None else nullcontext()
+        with measure as scope, recording as answers:
             async for mode, chunk in self._graph.astream(
                 self._codec.encode(conversation, turn),
                 config=config,
@@ -44,7 +57,10 @@ class LangGraphWorkflowRunner:
             if final is None:
                 raise RuntimeError("The workflow finished without producing a state")
             usage: TokenUsage | None = self._read(scope)
-        yield TurnEvent.finished(self._codec.decode_turn(final), usage=usage)
+            answered_by: AnsweredBy = _answered(answers)
+        yield TurnEvent.finished(
+            self._codec.decode_turn(final), usage=usage, answered_by=answered_by
+        )
 
     def _read(self, scope: UsageScope | None) -> TokenUsage | None:
         if scope is None:
@@ -72,3 +88,7 @@ class LangGraphWorkflowRunner:
             )
             return Conversation(conversation_id)
         return stored
+
+
+def _answered(answers: AnsweredByScope | None) -> AnsweredBy:
+    return answers.answered_by() if answers is not None else AnsweredBy()

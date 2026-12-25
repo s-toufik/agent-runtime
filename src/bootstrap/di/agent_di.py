@@ -4,6 +4,7 @@ import httpx
 from pycraftcore.oidc import ClientCredentialsTokenProvider, JwksTokenVerifier
 
 from agent_runtime.adapter.inbound.telemetry.activity_gauges import ActivityGauges
+from agent_runtime.adapter.outbound.llm.answered_by_recorder import ContextAnsweredByRecorder
 from agent_runtime.adapter.outbound.llm.langchain.prompts.generic_prompts import prompt_book
 from agent_runtime.adapter.outbound.llm.langchain.prompts.prompt_book import PromptBook
 from agent_runtime.application.agent.activity_tracker import ActivityTracker
@@ -46,7 +47,12 @@ class AgentDI(BaseDI):
             self._activity,
             self._agent.tool_scope,
             self._agent.peers,
+            self._answered_by,
         )
+
+    @cached_property
+    def _answered_by(self) -> ContextAnsweredByRecorder:
+        return ContextAnsweredByRecorder()
 
     @cached_property
     def _activity(self) -> ActivityTracker:
@@ -76,7 +82,9 @@ class AgentDI(BaseDI):
 
     @cached_property
     def _llm(self) -> LlmGatewayDI:
-        return LlmGatewayDI(self._configuration, self._logging, self._telemetry_provider)
+        return LlmGatewayDI(
+            self._configuration, self._logging, self._telemetry_provider, self._answered_by
+        )
 
     @cached_property
     def _storage(self) -> StorageDI:
@@ -96,6 +104,7 @@ class AgentDI(BaseDI):
             prompts=self._prompts,
             shape=self._agent.turns,
             peers=self._tools.peer_directory,
+            answered_by=self._answered_by,
         )
 
     async def _handle_message(self, transcripts: TranscriptRepository) -> HandleMessage:

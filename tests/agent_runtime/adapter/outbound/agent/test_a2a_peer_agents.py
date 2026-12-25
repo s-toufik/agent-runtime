@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -10,10 +11,12 @@ from a2a.server.events import EventQueue
 from pycraftcore.application_configuration.model import A2aConnector
 
 from agent_runtime.adapter.outbound.agent.a2a.a2a_peer_agents import A2aPeerAgents, peer_context
+from agent_runtime.adapter.outbound.llm.answered_by_recorder import ContextAnsweredByRecorder
 from agent_runtime.domain.agent.peer_reply import PeerOutcome, PeerRequest
 from agent_runtime.domain.event.progress import Progress
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.thinking import Thinking
 from tests.bootstrap.application.fastapi.support import (
@@ -23,7 +26,7 @@ from tests.bootstrap.application.fastapi.support import (
     fastapi_api,
     peer_app,
 )
-from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, ScriptedUseCase
+from tests.support.a2a import ANSWERED, PLANNED, HangingUseCase, ScriptedUseCase, finished
 from tests.support.identity import SIGNED_IN, signed
 
 CONVERSATION = "0f6c2a8e-3b1d-4c55-9a77-2e4b8d1f6a90"
@@ -34,7 +37,7 @@ WRITING = TurnEvent.progressed(
 HELLO = PeerRequest("coding", "hello world", CONVERSATION, ModelChoice("m"))
 
 
-def _peers(logger, app) -> A2aPeerAgents:
+def _peers(logger, app, recorder: ContextAnsweredByRecorder | None = None) -> A2aPeerAgents:
     def client(connector: A2aConnector) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -42,7 +45,9 @@ def _peers(logger, app) -> A2aPeerAgents:
             headers=SIGNED_IN,
         )
 
-    return A2aPeerAgents({"chat": a2a_connector()}, logger, http_client=client)
+    return A2aPeerAgents(
+        {"chat": a2a_connector()}, logger, http_client=client, answered_by=recorder
+    )
 
 
 async def test_a_peer_is_described_from_its_card(logger) -> None:
@@ -73,6 +78,19 @@ async def test_a_peer_answers_auto_approved_with_the_model_and_thinking_in_its_o
     assert request.model_name == "m"
     assert request.thinking is Thinking.HIGH
     assert request.request_id == peer_context(CONVERSATION, "chat")
+    await peers.close()
+
+
+async def test_the_models_that_answered_for_a_peer_join_the_asking_turn(logger) -> None:
+    answered = replace(finished("42"), answered_by=AnsweredBy(("nvidia/lightning", "groq/qwen")))
+    recorder = ContextAnsweredByRecorder()
+    peers = _peers(logger, peer_app(logger, ScriptedUseCase([answered])), recorder)
+
+    with recorder.scope() as answers:
+        reply = await peers.ask(PeerRequest("chat", "meaning?", CONVERSATION, ModelChoice("m")))
+
+    assert reply.text == "42"
+    assert answers.answered_by() == AnsweredBy(("nvidia/lightning", "groq/qwen"))
     await peers.close()
 
 

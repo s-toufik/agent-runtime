@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -7,6 +8,7 @@ from agent_runtime.adapter.inbound.web.stream.sse_presenter import SsePresenter
 from agent_runtime.domain.event.turn_event import TurnEvent
 from agent_runtime.domain.tool.tool_call import ToolCall
 from agent_runtime.domain.turn.answer import Answer
+from agent_runtime.domain.turn.answered_by import AnsweredBy
 from agent_runtime.domain.turn.draft import Draft
 from agent_runtime.domain.turn.model_choice import ModelChoice
 from agent_runtime.domain.turn.plan import Plan, PlannedStep
@@ -140,3 +142,11 @@ def test_delegating_is_said_in_words() -> None:
     frames = _frames(PRESENTER.present(TurnEvent.entering(Step.RUN_TOOLS, turn), "c1"))
 
     assert frames[0][1]["content"] == "Handing tasks to other agents"
+
+
+def test_the_models_that_answered_are_in_the_final_metadata() -> None:
+    event = replace(_finished(), answered_by=AnsweredBy(("groq/gpt-oss-20b", "nvidia/lightning")))
+
+    final = _frames(PRESENTER.present(event, "c1"))[0][1]
+
+    assert final["metadata"]["answered_by"] == "groq/gpt-oss-20b, nvidia/lightning"

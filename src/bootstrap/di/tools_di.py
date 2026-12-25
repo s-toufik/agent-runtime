@@ -20,6 +20,7 @@ from agent_runtime.adapter.outbound.tool.mcp.scoped_endpoint import scoped_conne
 from agent_runtime.adapter.outbound.tool.toolbox import Toolbox
 from agent_runtime.application.agent.delegate_tasks_tool import DelegateTasksProvider
 from agent_runtime.application.agent.peer_directory import PeerDirectory
+from agent_runtime.application.port.outbound.answered_by_recorder import AnsweredByRecorder
 from agent_runtime.application.port.outbound.delegation_meter import DelegationMeter
 from agent_runtime.application.port.outbound.tool_provider import ToolSource
 from agent_runtime.application.tool.tool_catalog_refresher import ToolCatalogRefresher
@@ -41,6 +42,7 @@ class ToolsDI:
         delegations: DelegationMeter,
         scope: ToolScope | None = None,
         peers: tuple[str, ...] = (),
+        answered_by: AnsweredByRecorder | None = None,
     ) -> None:
         self._configuration = configuration
         self._logger = logger
@@ -48,6 +50,7 @@ class ToolsDI:
         self._delegations = delegations
         self._scope = scope or ToolScope()
         self._peers = peers
+        self._answered_by = answered_by
 
     @cached_property
     def registry(self) -> ToolRegistry:
@@ -100,7 +103,10 @@ class ToolsDI:
     def peer_agents(self) -> A2aPeerAgents:
         template: A2aConnector = self._configuration.connector.a2a(PEER_TEMPLATE)
         return A2aPeerAgents(
-            peer_connectors(template, self._peers, os.environ), self._logger, self._peer_http
+            peer_connectors(template, self._peers, os.environ),
+            self._logger,
+            self._peer_http,
+            self._answered_by,
         )
 
     def _peer_http(self, connector: A2aConnector) -> httpx.AsyncClient:

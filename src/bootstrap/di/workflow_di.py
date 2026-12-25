@@ -37,6 +37,7 @@ from agent_runtime.adapter.outbound.llm.langchain.token_counter import (
 from agent_runtime.adapter.outbound.llm.langchain.usage_meter import LangChainUsageMeter
 from agent_runtime.adapter.outbound.tool.toolbox import Toolbox
 from agent_runtime.application.agent.peer_directory import PeerDirectory
+from agent_runtime.application.port.outbound.answered_by_recorder import AnsweredByRecorder
 from agent_runtime.application.port.outbound.turn_event_publisher import TurnEventPublisher
 from agent_runtime.application.port.outbound.workflow_runner import WorkflowRunner
 from agent_runtime.application.step.act_step import ActStep
@@ -65,9 +66,11 @@ class WorkflowDI:
         prompts: PromptBook,
         shape: TurnShape,
         peers: PeerDirectory,
+        answered_by: AnsweredByRecorder | None = None,
     ) -> None:
         self._prompts = prompts
         self._peers = peers
+        self._answered_by = answered_by
         self._policy = TurnPolicy(shape)
         self._models = models
         self._logger = logger
@@ -79,7 +82,10 @@ class WorkflowDI:
 
     def runner(self, toolbox: Toolbox, checkpointer: Any) -> WorkflowRunner:
         return LangGraphWorkflowRunner(
-            self.graph(toolbox, checkpointer), self._logger, LangChainUsageMeter()
+            self.graph(toolbox, checkpointer),
+            self._logger,
+            LangChainUsageMeter(),
+            self._answered_by,
         )
 
     def graph(self, toolbox: Toolbox, checkpointer: Any) -> Any:
