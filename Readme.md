@@ -8,31 +8,31 @@ An agent served over HTTP. You send it a message; it answers straight away when 
 
 One runtime, many agents: a folder `agents/<name>/` (its name, skills, tool scope, the routes its turns may take, its system prompts) turns the runtime into that agent, and each agent runs in its own process (`AGENT=<name>`). The supervisor answers what needs no data itself, and hands the parts that need the homelab's data or tools to the others over A2A, several at once when the parts are independent. See [Agents](#agents).
 
-The model only answers. Everything around it is the harness: a routing table picks each step, a guard screens plans, you approve them, a reviewer checks the answer, a step limit pauses long runs, and every step is traced. It runs on six model roles, keeps a memory per conversation, and talks SSE to you, MCP to its tools, A2A to other agents and OTLP to the platform. The [Logic](#logic) section explains each part.
+The model only answers. Everything around it is the harness: a routing table picks each step, a guard screens plans, you approve them, a reviewer checks the answer, a step limit pauses long runs, and every step is traced. It runs on six model roles, keeps its conversations and A2A tasks in PostgreSQL, accepts only callers with a Keycloak token, and talks SSE to you, MCP to its tools, A2A to other agents and OTLP to the platform. [How it answers](#how-it-answers) explains each part.
 
 | Section | For whom | What's in it |
 |---|---|---|
-| **[Users](#users)** | You run it or call it | Run, the agents, call, read the reply, configure, logs |
-| **[Developers](#developers)** | You change it | Architecture, layout, making changes, tests, deploying |
-| **[Logic](#logic)** | Anyone who wants to know why it answered that way | Steps, routes, plans, typical journeys |
+| **[Using agent-runtime](#using-agent-runtime)** | You run it or call it | Run, the agents, models, sign in, call, read the reply, conversations, A2A, configure, logs, how it answers |
+| **[Working on agent-runtime](#working-on-agent-runtime)** | You change it | Architecture, layout, the routing table, making changes, tests, deploying |
 
 ```text
                 ┌──────────────────────────────────────────┐
-  your app ────►│  agent-runtime                           │
-  (homelab-ui)  │                                          │
-       ▲        │  understand ─► plan ─► act ─► review     │──── OpenAI API ───► LLM gateway
+  your app ────►│  agent-runtime                           │──── OIDC ─────────► Keycloak
+  (homelab-ui)  │  checks the caller's Bearer token        │                    (signing keys, its own token)
+       ▲        │                                          │
+       │        │  understand ─► plan ─► act ─► review     │──── OpenAI API ───► LLM gateway
        │        │                         │                │
        │        │                         └─► run tools ───│──── MCP ──────────► agent-toolbox
        │        │                                          │                    (or any MCP server)
-       └────────│  SSE: status · progress · token · final  │──── storage ──────► MongoDB / SQLite
-                │                                          │
+       └────────│  SSE: status · progress · token · final  │──── SQL ──────────► PostgreSQL
+                │  REST: conversations · agents · activity │                    (conversations, A2A tasks)
   other agents◄►│  A2A: card · tasks · delegate_tasks      │──── agents/<name>/ ► which agent it is
                 └──────────────────────────────────────────┘
 ```
 
 ---
 
-## Users
+## Using agent-runtime
 
 ### Run it
 
@@ -40,27 +40,34 @@ You need:
 
 - Python 3.14 and [uv](https://docs.astral.sh/uv/)
 - an OpenAI-compatible LLM gateway that serves the models by name, such as [agent-llm](https://github.com/s-toufik/agent-llm), and the key it gives this agent
+- a PostgreSQL database for conversations and A2A tasks: the agent refuses to start without it
+- a Keycloak realm whose access tokens it accepts, and a client of that realm for the agent itself (see [Sign in](#sign-in))
 - optionally, an MCP server for tools (the agent starts without one)
-- optionally, MongoDB for conversations and PostgreSQL for A2A tasks (local SQLite files are used when they're unreachable, unless `STORAGE_FALLBACK=false`)
 
 ```bash
 uv sync --group dev
-cp .env.example .env      # fill in the model server, MCP server and storage
-make run
+cp .env.example .env      # fill in the gateway, the toolbox, the database and the realm
+make migrate              # uv run pycraftcore-migrate migrations
+make run                  # uv run granian … --host 127.0.0.1 --port 8001
 ```
 
-| | Endpoint |
-|---|---|
-| Chat (SSE) | `POST http://<host>:<port>/v1/api2a` (the agent's `routes.api2a`) |
-| Agents | `GET http://<host>:<port>/v1/agents`: this agent and the agents it can call |
-| A2A (JSON-RPC, other agents) | `POST http://<host>:<port>/a2a`, card at `GET /.well-known/agent-card.json` |
-| Health | `GET http://<host>:<port>/actuator/health` (also `/health/liveness`, `/health/readiness`) |
-| Version | `GET http://<host>:<port>/actuator/info` |
-| API documentation | `http://<host>:<port>/docs` (Swagger UI) and `/docs/openapi.json`, with `WEB_DOCS=true` |
+`make migrate` applies `migrations/` to the database of `DATABASE_URL`: the `conversation` schema of the transcripts. LangGraph's checkpoint tables and the A2A task tables are created by the agent at boot.
 
-`/health/readiness` answers `503` until the agent has booted, then `200`; it doesn't wait for the MCP servers. The boot log lists the tools found on each MCP server. A server that is down at boot, or goes down later, is retried in the background (after 5 s, then 10, 20, 40, and every 60 s), and its tools join as soon as it answers, with no restart. Servers that work are re-read every 60 s, so new tools of a new toolbox appear within a minute; a model that asks for a tool the agent doesn't know makes it re-read at once. Each server has its own loop and its own numbers: the `refresh` block of its connector in `config/<APP_ENV>/connector/mcp.yml` (`interval`, `retry_delay`, `max_retry_delay`), which `MCP_REFRESH_INTERVAL`, `MCP_RETRY_DELAY` and `MCP_MAX_RETRY_DELAY` override. Leave a variable unset rather than empty, or the configuration fails to load.
+| | Endpoint | Token |
+|---|---|---|
+| Chat (SSE) | `POST http://<host>:<port>/v1/api2a` (the agent's `routes.api2a`) | yes |
+| Conversations | `GET http://<host>:<port>/v1/conversations`, `GET` and `DELETE /v1/conversations/<id>` (see [Conversations](#conversations)) | yes |
+| Agents | `GET http://<host>:<port>/v1/agents`: this agent and the agents it can call | yes |
+| Activity | `GET http://<host>:<port>/v1/activity`: the turns running now, and the tasks handed to each peer and not answered yet | yes |
+| A2A (JSON-RPC, other agents) | `POST http://<host>:<port>/a2a` (the agent's `routes.a2a`) | yes |
+| Agent card | `GET http://<host>:<port>/.well-known/agent-card.json` | no |
+| Health | `GET http://<host>:<port>/actuator/health` (also `/health/liveness`, `/health/readiness`) | no |
+| Version | `GET http://<host>:<port>/actuator/info` | no |
+| API documentation | `http://<host>:<port>/docs` (Swagger UI) and `/docs/openapi.json`, with `WEB_DOCS=true` | no |
 
-With Docker, `make docker_build` builds the image (see [Deploying](#deploying)).
+`/health/readiness` answers `503` until the agent has booted, then `200`; it doesn't wait for the MCP servers. The boot stops, and the log says `PostgreSQL '<operation>' unavailable`, when the database can't be reached. The boot log lists the tools found on each MCP server. A server that is down at boot, or goes down later, is retried in the background (after 5 s, then 10, 20, 40, and every 60 s), and its tools join as soon as it answers, with no restart. Servers that work are re-read every 60 s, so new tools of a new toolbox appear within a minute; a model that asks for a tool the agent doesn't know makes it re-read at once. Each server has its own loop and its own numbers: the `refresh` block of its connector in `config/<APP_ENV>/connector/mcp.yml` (`interval`, `retry_delay`, `max_retry_delay`), which `MCP_REFRESH_INTERVAL`, `MCP_RETRY_DELAY` and `MCP_MAX_RETRY_DELAY` override. Leave a variable unset rather than empty, or the configuration fails to load.
+
+With Docker, `make image` (`docker build -f devops/docker/Dockerfile -t agent-runtime:local .`) builds the image (see [Deploying](#deploying)).
 
 ### Agents
 
@@ -92,9 +99,9 @@ agents/<name>/
 - **Turns.** The routing table keeps only the rows of the allowed routes, and the graph only the steps they reach. Without `direct`, a direct question or a rework is planned; without `plan`, a task is answered directly and the agent is never offered `request_plan`; without `clarify`, an ambiguous message takes the best reading; without `review`, an answer is final.
 - **Peers.** An agent with `peers` reads their cards at boot and every minute after (an agent that comes up joins without a restart) and gets one tool, `delegate_tasks`: a list of `{agent, task}` sent at once, every answer coming back marked `answered`, `needs_input`, `refused`, `failed` or `unreachable`. The agents found, with the description and skills their cards give, are listed in its plan and act prompts (`{agents}`), so it knows whom to ask for what and can say so when asked; the tool's description stays short. Its plan puts independent parts in one step (parallel) and dependent parts in later steps (serial). Your approval of its plan covers the agents it calls: they run with `autoApprove` and the model of your turn (the tool gets the turn's conversation and model, `ToolContext`), each in its own part of the conversation: a `contextId` that is a UUID made from the conversation and the peer's name, the same one every time, within the 36 characters the A2A task table allows. It asks them with `SendStreamingMessage` and passes on, as its own `progress` events, everything they report while they work (see [Read the reply](#read-the-reply)), so a person sees each agent it asked, that agent's plan and its tool calls, and several agents working at once. While it waits on a task, it also counts it in the metric `agent.delegations.active` (`peer` = the agent; `agent_delegations_active` in Prometheus, with the asking agent's `job`), so a dashboard can draw who is asking whom right now. When it stops following a task before that task ends (the person stopped the answer or left, or the agent's stream closed early), it sends `CancelTask` for that task, since an A2A server keeps running a task after the stream that started it closes; the agents asked stop too. It does so however the stop reaches it: a stopped web stream or a `CancelTask` on its own A2A task. A stop that comes before an agent's first reply waits up to 5 s for that reply, which names the task, then cancels it. The log says what happened to each task: `Agent '<name>' cancelled task <id>`, `kept task <id>: <reason>` (the cancel failed), or `named no task within 5s` (the agent never replied). With several replicas of an agent, a cancel can land on a replica that is not running the task. That replica marks the task cancelled in the shared store. The replica running it stops at its next update (a step or a tool call starting) and cancels, in turn, the tasks it asked.
 - **Guardrail.** Each agent's `guardrail` decides whether its plans are screened. It matters most for the agents the supervisor calls: they run auto-approved, so their own screening is the only check of the concrete steps before they run.
-- **One agent per process, named once.** Everything per agent comes from its name: its MongoDB database `agent_<name>` and its A2A tasks table `tasks_<name>` (`{agent}` in `operation/database.yml`, a `-` becoming `_`), its service name `agent-<name>`, and the connector to each peer, built from `peers` and the template `agent_peer` in `connector/a2a.yml`, at the address in `AGENT_<PEER>_URL`.
+- **One agent per process, named once.** Everything per agent comes from its name: its A2A tasks table `tasks_<name>` (`{agent}` in `operation/database.yml`, a `-` becoming `_`), its service name `agent-<name>`, and the connector to each peer, built from `peers` and the template `agent_peer` in `connector/a2a.yml`, at the address in `AGENT_<PEER>_URL`. Its database is the one `DATABASE_*` names; in the homelab each agent has its own.
 
-To add an agent: a folder `agents/<name>/`, and `<name>` in the supervisor's `peers` (it then reaches it at `AGENT_<NAME>_URL`). Nothing in `config/` changes.
+To add an agent: a folder `agents/<name>/`, and `<name>` in the supervisor's `peers` (it then reaches it at `AGENT_<NAME>_URL`, with a token whose client has the role `agent:<name>`). Nothing in `config/` changes.
 
 ### Models and thinking
 
@@ -109,10 +116,37 @@ The agent keeps no model list: the LLM gateway owns the models, their names, the
 - The level goes to the gateway as the standard `reasoning_effort`. agent-llm turns it into what the chosen provider understands, for the fallbacks too.
 - A model the gateway refuses ends the turn with an `error` event that quotes the gateway's reason.
 
+### Sign in
+
+The agent is a resource server: every route under `/v1`, the chat route and the A2A route need `Authorization: Bearer <token>`, a Keycloak access token that it checks itself.
+
+```text
+  caller ── Bearer token ──► agent-runtime checks   signature  (keys of OIDC_JWKS_URL)
+                                   │                issuer     (OIDC_ISSUER)
+                                   │                audience   (OIDC_AUDIENCE)
+                                   │                role       (APP_REQUIRED_ROLE, a realm role)
+                                   │
+                                   ├─ no token, or a bad one ──► 401
+                                   ├─ the role is missing ─────► 403
+                                   └─ valid ───────────────────► the route; the token's sub owns the conversation
+```
+
+| The caller | Gets its token |
+|---|---|
+| A person, through an app such as homelab-ui | The app signs them in and sends the token it holds |
+| A script or `curl` | A token of the same realm and audience, from an account or a client with the role; keep it in a variable, `TOKEN='<access-token>'` |
+| Another agent | Its own client token (below) |
+
+- `APP_REQUIRED_ROLE` empty: any valid token of the realm and audience passes. In the homelab it is `agent:<name>`.
+- The agent card, `/actuator/*` and `/docs` need no token.
+
+**The agent's own token.** When it calls its toolbox or another agent, the agent sends a token of its own: client credentials of `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` at `OIDC_TOKEN_URL`, fetched and renewed by itself. Its client needs the roles those calls ask for: `tool:use` for the toolbox, `agent:<peer>` for each peer. An `external_mcp_*` server gets only what its own connector's `auth` sends.
+
 ### Send a message
 
 ```bash
 curl -N http://<host>:<port>/v1/api2a \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"message": "how many users signed up today?", "model_name": "groq/gpt-oss-20b", "thinking": "low", "request_id": "my-conversation"}'
 ```
@@ -122,7 +156,7 @@ curl -N http://<host>:<port>/v1/api2a \
 | `message` | What you say (non-empty) |
 | `model_name` | Optional: a model the LLM gateway serves; empty: the agent's default |
 | `thinking` | Optional: `none`, `low`, `medium` or `high`; absent: the agent's default. Another value is refused with `422` |
-| `request_id` | The conversation id: the same value for every message of one conversation; a new value starts an empty one |
+| `request_id` | The conversation id: the same value for every message of one conversation; a new value starts an empty one. An id another account's conversation already uses answers `404` |
 | `auto_approve` | Optional, default `false`. `true` runs a plan as soon as it is written instead of waiting for your "yes" |
 
 ### Read the reply
@@ -175,7 +209,24 @@ During a long model call, the stream sends a `: heartbeat` comment every 15 seco
 | `budget_exhausted` | The agent used all its steps (`max_iterations`). For a plan, the reply shows which steps ran, and the plan is paused, even when every step ran but its work (a loop, say) was not finished | Say **continue** to resume it, narrow it, or drop it |
 | `refused` | The guardrail blocked the plan before anything ran: `[SCREEN]: <reason>` | Change the request |
 
-New events, fields and outcomes may be added: ignore the ones you don't know, and treat an unknown `outcome` like `answered`. Why a message gets a given outcome: see [Logic](#logic).
+New events, fields and outcomes may be added: ignore the ones you don't know, and treat an unknown `outcome` like `answered`. Why a message gets a given outcome: see [How it answers](#how-it-answers).
+
+### Conversations
+
+Each conversation started on `/v1/api2a` belongs to the account of the token that started it (its `sub`), and only that account sees it. The agent keeps two things per conversation in PostgreSQL:
+
+| Kept | What it holds | Read by |
+|---|---|---|
+| The memory (LangGraph checkpoints) | History, summary, pending plan | The agent, on the next message |
+| The transcript (schema `conversation`) | Title (the first line of the first message), each exchange with the events the client saw | `GET /v1/conversations…`, to show it again |
+
+| Route | Answers |
+|---|---|
+| `GET /v1/conversations` | The caller's conversations, latest first: `id`, `title`, `created_at`, `updated_at`, `outcome` of the last exchange |
+| `GET /v1/conversations/<id>` | The same, plus `exchanges`: each `request`, `asked_at`, `stopped` (the turn was cancelled before it ended) and its `events`, the `progress`, `final` and `error` frames as the stream sent them |
+| `DELETE /v1/conversations/<id>` | `204`: the memory and the transcript are gone |
+
+An id that doesn't exist or belongs to another account answers `404`. A conversation idle for `CONVERSATION_TTL` (a week) is deleted, memory and transcript, by a job that runs every hour. Conversations started over A2A have no account and no transcript: their memory is kept for the same time.
 
 ### Talk to it as an A2A agent
 
@@ -189,7 +240,7 @@ Send a message (`SendMessage` waits for the answer; `SendStreamingMessage` strea
 
 ```bash
 curl http://<host>:<port>/a2a \
-  -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
   -d '{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": {
         "messageId": "m1", "role": "ROLE_USER", "parts": [{"text": "how many users signed up today?"}]}}}'
 ```
@@ -208,7 +259,7 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 |---|---|
 | `SendMessage` | Yes. `configuration.returnImmediately: true` answers at once with the task; follow it with `GetTask` or `SubscribeToTask` |
 | `SendStreamingMessage` | Yes: the task, a `statusUpdate` per step, a `working` `statusUpdate` with no message and `metadata.progress` (the same JSON as the SSE `progress` event) for each step of the plan and each tool call, the `answer` `artifactUpdate`, the last `statusUpdate`. Closing the stream does not stop the task: it keeps running until it ends or `CancelTask` stops it |
-| `GetTask`, `CancelTask`, `ListTasks`, `SubscribeToTask` | Yes, for the tasks of the last `A2A_TASK_TTL` (a week), kept in PostgreSQL (SQLite when PostgreSQL is unreachable and `STORAGE_FALLBACK` is `true`); they survive a restart. Any replica answers: `CancelTask` stops the task on the replica running it, and `SubscribeToTask` on another replica follows it (read every 0.5 s) |
+| `GetTask`, `CancelTask`, `ListTasks`, `SubscribeToTask` | Yes, for the tasks of the last `A2A_TASK_TTL` (a week), kept in PostgreSQL; they survive a restart. Any replica answers: `CancelTask` stops the task on the replica running it, and `SubscribeToTask` on another replica follows it (read every 0.5 s) |
 | Push notifications, extended card | No: `PushNotificationNotSupportedError` (`-32003`) or `UnsupportedOperationError` (`-32004`) |
 
 - Only text parts are read: a message without text is `TASK_STATE_REJECTED`. The answer is text or Markdown.
@@ -218,8 +269,8 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 - Only the extension's keys are read (the short `model` and `autoApprove` of 1.x are gone). They can also go in the request's `metadata`; the message's win. A value of the wrong type or an unknown level (a number for the model, `"true"` for autoApprove, `"max"` for thinking) is ignored.
 - Send `A2A-Version: 1.0`. Without it the SDK takes the call as A2A 0.3 (`message/send`, `kind: "text"`), which it also understands.
 - A new task when `MAX_CONCURRENT_STREAMS` turns are already running ends `TASK_STATE_FAILED` with "Server is at capacity, please retry."
-- A task not updated for `A2A_TASK_TTL` is deleted with its versions and events (checked every hour) and then answers `TaskNotFoundError` (`-32001`). Its conversation is kept as long, so both expire together.
-- No authentication, like `/v1/api2a`: keep the port on a private network.
+- A task not updated for `A2A_TASK_TTL` is deleted with its versions and events (checked every hour) and then answers `TaskNotFoundError` (`-32001`). Keep it equal to `CONVERSATION_TTL`, so a task and its conversation expire together.
+- `/a2a` takes the same Bearer token as `/v1/api2a` (see [Sign in](#sign-in)); the agent card needs none.
 
 ### Configure it
 
@@ -236,37 +287,40 @@ The reply is a task. Its `contextId` is the conversation (it becomes `request_id
 | `AGENT_<NAME>_URL` | empty | Where the agent `<name>` answers (its root, e.g. `http://agent-observation:8000`), for an agent that calls it; empty: not called |
 | `MAX_CONCURRENT_STREAMS` | `200` | Open streams accepted at once; above it the API answers `503` |
 | `WEB_BASE_PATH` | empty | A prefix for every route, e.g. `/agent-runtime` → `/agent-runtime/v1/api2a`. Use it when the gateway keeps the prefix. Starts with `/`, no trailing `/` |
+| `APP_ROOT_PATH` | empty | The path a gateway serves the agent under while it strips it, e.g. `/api/agents/supervisor`, so links and the API documentation carry it; in the homelab the `app` chart sets it from the registry |
 | `WEB_DOCS` | `false` | `true` serves the API documentation at `<base path>/docs` |
 | `AGENT_ANSWER_DELIVERY` | `stream` | `stream`: answers that need no review arrive as `token` events, then `final`. `whole`: only `final` |
 | `A2A_URL` | empty | The A2A endpoint the agent card announces, e.g. behind a gateway; empty: the address the card was read from, plus `/a2a` (the SDK then logs a warning at start that the card has no URL) |
-| `A2A_TASK_TTL` | `604800` (a week) | How long an A2A task is kept after its last update, in seconds. Keep it equal to the conversation's TTL (`ttl` of the `conversation_mongodb` operation) |
+| `A2A_TASK_TTL` | `604800` (a week) | How long an A2A task is kept after its last update, in seconds. Keep it equal to `CONVERSATION_TTL` |
 | `LLM_GATEWAY_URL`, `LLM_GATEWAY_API_KEY` | required | The LLM gateway's OpenAI-compatible URL, e.g. `http://<host>:<port>/v1`, and the key it gives this agent |
-| `TOOLBOX_URL` | required | The MCP server, e.g. `http://<toolbox-host>:<port>/mcp` |
-| `TOOLBOX_TOKEN` | required | The toolbox's bearer token, sent as `Authorization: Bearer <token>`: get one from the toolbox's `POST /auth/token` (as its `JWT_USERNAME`, with `"expire": "never"` for a deployed agent) |
-| `DB_MONGO_CHECKPOINT_HOST` / `_PORT` / `_NAME` / `_USERNAME` / `_PASSWORD` | required | Conversation storage in MongoDB |
-| `DB_SQLITE_CHECKPOINT_HOST` / `_NAME` | required | SQLite fallback (folder and file name); A2A tasks fall back to `a2a_tasks.db` in the same folder |
-| `DB_POSTGRES_A2A_HOST` / `_PORT` / `_NAME` / `_USERNAME` / `_PASSWORD` | empty, `5432`, `agent_runtime` | A2A task storage in PostgreSQL; no host: SQLite |
-| `STORAGE_FALLBACK` | `true` | `true`: a MongoDB or PostgreSQL that is unreachable or has no host is replaced by a local SQLite file, with a warning. `false`: the agent refuses to start instead, so replicas never write to separate files. The Helm values set `false` |
-| `OTEL_HOST`, `OTEL_PORT` | required | An OTLP receiver (gRPC), such as Grafana Alloy; an empty host turns telemetry off |
+| `TOOLBOX_URL` | required | The MCP server, e.g. `http://<toolbox-host>:<port>/mcp`; the agent adds `/<tool_scope>` and sends its own token |
+| `DATABASE_HOST` / `_PORT` / `_NAME` / `_USER` / `_PASSWORD` | `localhost`, `5432`, `agent_runtime`, empty, empty | The agent's PostgreSQL database: conversations and A2A tasks. Unreachable: the agent refuses to start |
+| `DATABASE_URL` | needed by `make migrate` | The same database as one URL, `postgresql://<user>:<password>@<host>:<port>/<name>`, read by the migrations only |
+| `CONVERSATION_TTL` | `604800` (a week) | How long a conversation is kept after its last exchange, in seconds |
+| `OIDC_ISSUER`, `OIDC_JWKS_URL` | required | Which tokens the agent accepts: the realm's issuer, e.g. `https://<keycloak-host>/realms/<realm>`, and the URL of its signing keys |
+| `OIDC_AUDIENCE` | `homelab-api` | The audience a token must carry |
+| `APP_REQUIRED_ROLE` | empty | The realm role a caller needs, `agent:<name>` in the homelab; empty: any valid token |
+| `OIDC_TOKEN_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | required | The agent's own client, whose token it sends to the toolbox and to its peers |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Where OTLP goes (gRPC), such as Grafana Alloy's receiver, `http://<host>:4317`; empty turns telemetry off |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports; the Helm values set `5000` so live views (homelab-ui's Agents map) follow within seconds |
 
 "Required" variables must exist; an empty value is fine when the feature is unused.
 
-`LOG_LEVEL`, `WEB_BASE_PATH`, `WEB_DOCS`, `MAX_CONCURRENT_STREAMS`, `AGENT_ANSWER_DELIVERY`, `STORAGE_FALLBACK`, `A2A_URL` and `A2A_TASK_TTL` have their defaults in the YAML (`root.yml`, `server/asgi.yml`, `connector/a2a.yml`, `operation/a2a.yml`, `operation/database.yml`). In a deployment, never pass one empty (e.g. Compose's `${WEB_DOCS}` with nothing set): an empty variable overrides the YAML default, and the agent refuses to start.
+`LOG_LEVEL`, `WEB_BASE_PATH`, `APP_ROOT_PATH`, `WEB_DOCS`, `MAX_CONCURRENT_STREAMS`, `AGENT_ANSWER_DELIVERY`, `OIDC_AUDIENCE`, `APP_REQUIRED_ROLE`, `A2A_URL`, `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `CONVERSATION_TTL` and `A2A_TASK_TTL` have their defaults in the YAML (`root.yml`, `server/asgi.yml`, `connector/a2a.yml`, `connector/database.yml`, `operation/database.yml`). In a deployment, never pass one empty (e.g. Compose's `${WEB_DOCS}` with nothing set): an empty variable overrides the YAML default, and the agent refuses to start.
 
 **Configuration files.** `config/root.yml` lists what exists; `config/<APP_ENV>/` defines it:
 
 | File | What you set there |
 |---|---|
 | `connector/api.yml` | The LLM gateway, `llm_gateway`: `timeout` (seconds one model call may wait) and `retry` (retries after a 5xx, a 429 or a connection failure; a silent model is not retried) |
-| `connector/mcp.yml` | The MCP servers |
-| `connector/database.yml` | How to reach each database server: `mongodb`, `sqlite` (the folder) and `postgresql`, with their `timeout` and `pool`; nothing about what's stored |
-| `operation/database.yml` | What each use stores where: `conversation_mongodb` (database `agent_{agent}`, `checkpoints` and `writes` collections, `ttl` a week), `conversation_sqlite` (file name), `a2a_tasks_postgresql` and `a2a_tasks_sqlite` (database or file, table `tasks_{agent}`, `ttl` from `A2A_TASK_TTL`). The A2A SDK adds two tables next to it, shared by the agents of that database: `task_versions` (a version per task, so two replicas never overwrite each other) and `task_events` (each task's updates, read by `SubscribeToTask` on another replica). `{agent}` is replaced by the agent's name. At boot, the `ttl` of `conversation_mongodb` is applied to the MongoDB TTL indexes already there (pycraftcore's `MongoTtlIndex`), so changing it needs no manual step; the MongoDB user needs `collMod` (`dbAdmin` or root). An operation without `ttl` keeps its data |
-| `connector/a2a.yml` | `a2a_self`, the A2A endpoint the card announces (`base_url` from `A2A_URL`; empty: the address the card was read from) and its binding, `JSONRPC`, the only one served; `agent_peer`, the template of the connector to each agent in `peers` (timeout, binding, auth), whose address comes from `AGENT_<PEER>_URL` |
+| `connector/mcp.yml` | The MCP servers; `toolbox` is sent the agent's own token, an `external_mcp_*` server what its `auth` says |
+| `connector/database.yml` | How to reach PostgreSQL, `postgresql`: host, port, credentials, `timeout` and `pool`; nothing about what's stored |
+| `operation/database.yml` | What each use stores where, in the database `DATABASE_NAME`. `conversation_postgresql`: LangGraph's checkpoint tables (created at boot) and the `conversation` schema of the transcripts (created by `make migrate`), `ttl` from `CONVERSATION_TTL`. `a2a_tasks_postgresql`: the table `tasks_{agent}`, `ttl` from `A2A_TASK_TTL`; the A2A SDK adds two tables next to it, shared by the agents of that database, `task_versions` (a version per task, so two replicas never overwrite each other) and `task_events` (each task's updates, read by `SubscribeToTask` on another replica). `{agent}` is replaced by the agent's name. Every hour a job deletes what has been idle longer than its `ttl`; an operation without `ttl` keeps its data |
+| `connector/a2a.yml` | `a2a_self`, the A2A endpoint the card announces (`base_url` from `A2A_URL`; empty: the address the card was read from) and its binding, `JSONRPC`, the only one served; `agent_peer`, the template of the connector to each agent in `peers` (timeout, binding), whose address comes from `AGENT_<PEER>_URL`; every call to a peer carries the agent's own token |
 | `operation/a2a.yml` | `a2a`: the A2A endpoint this agent serves (`a2a_self`) |
 | `connector/telemetry.yml` | The OTLP receiver (Grafana Alloy in the homelab) |
 | `operation/llm.yml` | The turn's defaults: model, thinking, sampling and budget |
-| `server/asgi.yml` | How the API is served: `base_path`, `docs`, `cors_origins`, and `parameters` (`max_concurrent_streams`, `answer_delivery`) |
+| `server/asgi.yml` | How the API is served: `base_path`, `root_path`, `docs`, `cors_origins`, and `parameters`: `max_concurrent_streams`, `answer_delivery`, `resource_server` (which tokens are accepted: `issuer`, `jwks_url`, `audience`, `required_role`) and `client` (the agent's own credentials: `token_url`, `client_id`, `client_secret`) |
 
 **The `llm` operation** (`operation/llm.yml`):
 
@@ -327,11 +381,11 @@ One format for every line; the third column is the request id (the conversation 
 2026-09-27 10:47:52.310 | INFO     | my-conversation | handle_message:handle:42 - turn finished: answered, 1/20 steps in 4.5s
 ```
 
-Every message ends with a `turn finished` line (outcome, steps, duration), or a `turn cancelled after …` warning when the client left first. With `OTEL_HOST` set, the same lines also go to that OTLP receiver, with `request_id` as an attribute, under the service name `agent-<name>` (`AGENT`), so each agent's logs and traces are apart in Grafana: `{service_name="agent-observation"}`. Metrics go the same way: the HTTP requests in flight (`http_server_active_requests`) and the tasks handed to other agents (`agent_delegations_active`). agent-runtime registers its meter provider as OpenTelemetry's global one at boot, since pycraftcore registers only its tracer provider, so the FastAPI instrumentation's metrics are exported too.
+Every message ends with a `turn finished` line (outcome, steps, duration), or a `turn cancelled after …` warning when the client left first. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the same lines also go over OTLP to that endpoint, with `request_id` as an attribute, under the service name `agent-<name>` (`AGENT`), so each agent's logs and traces are apart in Grafana: `{service_name="agent-observation"}`. Metrics go the same way: the HTTP requests in flight (`http_server_active_requests`), the turns running (`agent_turns_active`) and the tasks handed to other agents (`agent_delegations_active`), the last two being what `GET /v1/activity` answers. agent-runtime registers its meter provider as OpenTelemetry's global one at boot, since pycraftcore registers only its tracer provider, so the FastAPI instrumentation's metrics are exported too.
 
 ### Traces
 
-With `OTEL_HOST` set, each message is one trace:
+With `OTEL_EXPORTER_OTLP_ENDPOINT` set, each message is one trace:
 
 ```text
 POST /v1/api2a                      the request, until the stream ends (continues the caller's traceparent)
@@ -346,9 +400,134 @@ POST /v1/api2a                      the request, until the stream ends (continue
 
 Health checks (`/actuator`) are not traced. Log lines written during a span carry its `trace_id`, so a log line leads to its trace.
 
+### How it answers
+
+How the agent handles a message. Every message goes through **understand** first: what the agent understood decides the route, then what the model produces decides each next step. These are today's rules; they all live in one table, `TurnPolicy` (see [The routing table](#the-routing-table)), and this section follows it.
+
+#### The big picture
+
+Every step, and every way between them:
+
+```text
+  message ──► UNDERSTAND ─┬─► CLARIFY ──────────────────────────────┐
+                          │                                         │
+                          ├─► PLAN ──► SCREEN¹ ─┬───────────────────┤
+                          │    ▲                │                   │
+                          │    │                ▼                   │
+                          └────┼─────────────► ACT ◄──► RUN TOOLS   │
+                               │               │ ▲                  │
+                               └───────────────┼─┤                  │
+                                               │ └── FEEDBACK ◄─┐   │
+                                               │                │   │
+                                               ├──► REVIEW ─────┴───┤
+                                               │                    │
+                                               └────────────────────┤
+                                                                    ▼
+                                                                 FINISH ──► SUMMARIZE ──► reply
+
+  ¹ only with guardrail: true in agent.yml; without it, PLAN goes straight on and nothing is blocked.
+```
+
+| Step | What it does |
+|---|---|
+| UNDERSTAND | Works out what the message is, from the conversation and any pending plan: a new task, a change to the plan, a "yes" or "drop plan", a question it can answer straight away, a rework of the last answer ("shorter"), or too vague to act on |
+| CLARIFY | Sends back a question |
+| PLAN | Writes the steps, each naming the one tool it runs |
+| SCREEN | Checks the plan before anything runs, and refuses it if it breaks a rule |
+| ACT | The model answers, or calls the tools of the plan's current step |
+| RUN TOOLS | Runs the tool calls and hands the results back to ACT |
+| REVIEW | The model checks the answer against the request |
+| FEEDBACK | Hands the review's critique back to ACT for another attempt |
+| FINISH | Settles the reply and its `outcome`, settles the plan (done, or paused if stopped by the step limit), and saves the exchange |
+| SUMMARIZE | Folds old messages into a summary when the history is long |
+
+#### Every route
+
+Each fork is read top to bottom: the first branch that holds is taken.
+
+```text
+                         ┌─ a task, or a change to the plan ─► PLAN
+  message ──► UNDERSTAND ┼─ too vague ───────────────────────► CLARIFY ──► FINISH: a question
+                         └─ anything else ───────────────────► ACT
+                            a question, "shorter", "drop plan",
+                            "yes" or "continue" to the pending plan
+
+  PLAN ──► SCREEN¹ ─┬─ no plan could be written ──► FINISH: "I could not write a plan"
+                    ├─ the guardrail blocks it ───► FINISH: refused, the plan is dropped
+                    ├─ auto-approve, or no tools ─► ACT
+                    └─ otherwise ─────────────────► FINISH: the plan, waiting for "yes"
+
+  ACT ─┬─ needs tools, has no plan ───► PLAN
+       ├─ more work, no steps left ───► FINISH: step limit; the plan is paused
+       ├─ calls tools ────────────────► RUN TOOLS ──► ACT
+       ├─ plan step still open ───────► ACT: "now do step N"
+       ├─ plain direct answer ────────► FINISH: no check needed
+       └─ otherwise ──────────────────► REVIEW ─┬─ rejected, can retry ───► FEEDBACK ─► ACT
+                                                └─ accepted, or no retry ─► FINISH
+
+  FINISH ──► SUMMARIZE: folds old messages away when the history is long ──► reply sent
+
+  ¹ only with guardrail: true in agent.yml; without it, PLAN goes straight on and nothing is blocked.
+```
+
+"No steps left" means `max_iterations` is used up; "can retry" means rewrites (`max_reflection_retries`) and steps are both left.
+
+#### Plans
+
+A plan is a list of steps, each naming the one tool it calls. The agent carries it out one step at a time:
+
+- a step is done only when its tool succeeds, so the agent cannot answer while a step is still open;
+- a reply that only describes a step sends the agent back to run it;
+- the tools it ran stay in the conversation, so later messages reuse their results instead of running them again;
+- when the step limit stops the work, the plan is paused, whether a step is still open or every step ran but the work they describe is not finished (a step like "repeat steps 1–2 until the counter reaches 30").
+
+A plan is **pending** while it waits for your "yes", or after it was paused at the step limit. Your next message decides what happens to it:
+
+| You send | The pending plan |
+|---|---|
+| "yes", "go on", "continue" | Runs, and stays pending until the run ends. A paused plan resumes where it stopped, with the tool calls it already made, so it does not redo their work |
+| A change: "only last month", "skip step 2" | Is rewritten (for a paused plan, only the steps left), then handled like any new plan |
+| Something unclear | Stays pending while the agent asks a question |
+| "Drop plan" | Is dropped |
+| Anything else | Is dropped, and the message is handled on its own |
+
+With no plan pending, "yes" or "continue" is an ordinary message. The pending plan is stored with the conversation, apart from the chat history, so summarizing the history never loses it.
+
+How the end of a run settles the plan:
+
+| The run | The plan |
+|---|---|
+| Finishes the work | Is done: nothing is pending any more |
+| Stops at the step limit | Is paused again, from where this run stopped |
+| Is interrupted: you close the page, the model server fails, the agent restarts | Stays pending as it was before this run. "continue" starts again from there, so what ran during the interrupted run may run again |
+
+A paused plan remembers its last 20 tool calls, and how many ran before them. Resuming a long loop many times therefore never fills the model's context: the agent sees where the work stands (the latest calls) and how much was done before.
+
+#### Typical journeys
+
+| You send | Route | Reply |
+|---|---|---|
+| "What can you do?" | understand → act → finish | `answered`, straight away |
+| "shorter" after an answer | understand → act → review → finish | `answered`, reworked from the conversation |
+| "and the other one?" with nothing to refer to | understand → clarify → finish | `clarification`: a question back |
+| "Explain report.md" read as a plain question | understand → act → plan → … | The agent notices it needs a tool and plans after all |
+| "How many users signed up today?" | understand → plan → finish | `awaiting_approval`: the plan |
+| "only count verified users" while the plan waits | understand → plan → finish | `awaiting_approval`: the revised plan |
+| "yes" | understand → act → run tools → act → review → finish | `answered`, from the tool results |
+| "Drop plan" | understand → act → review → finish | `answered`: the plan is dropped |
+| The same task with `auto_approve: true` | understand → plan → act → run tools → act → review → finish | `answered`, in one go |
+| "yes" to a plan longer than the step limit | understand → act → run tools → act → … → finish | `budget_exhausted`, `resumable`: the plan is paused |
+| "continue" after that | understand → act → run tools → … → finish | The plan resumes where it stopped; no new plan |
+| "yes" to a loop ("increment the counter 30 times") that outlasts the step limit | understand → act → run tools → act → … → finish | `budget_exhausted`, `resumable`: every step ran, the loop is not done, the plan is paused; "continue" carries on the loop |
+| A plan the guardrail blocks | understand → plan → screen → finish | `refused`: `[SCREEN]: <reason>` |
+| A request no plan can be written for | understand → plan → finish | `best_effort`: "I could not write a plan…" |
+| An answer the review rejects | … → act → review → feedback → act → review → finish | `answered`, or `best_effort` when the rewrites run out |
+
+With `guardrail: true` (in `agent.yml`), screen comes right after plan in each of these routes.
+
 ---
 
-## Developers
+## Working on agent-runtime
 
 ### Architecture
 
@@ -389,17 +568,23 @@ MCP is reached the way the web framework is: through pycraftcore. `McpTool` and 
 | `src/agent_runtime/adapter/inbound/exception/`, `turn_status.py` | What every inbound adapter shares: `ServerAtCapacityException` (503) and the step labels. Inbound adapters never import each other, and a contract checks it |
 | `src/agent_runtime/adapter/outbound/llm/` | One LangChain adapter per model role, `ChatModels` (one chat client per model and thinking level, all on the gateway's connection), and `langchain/prompts/`: the generic system prompts and `PromptBook` (each step's prompt: the agent's, else the generic one, checked at boot) |
 | `src/agent_runtime/adapter/outbound/tool/` | `Toolbox` (the tools the steps see) and `mcp/` (discovery and calls through pycraftcore's `McpClient`, and the scope's toolbox endpoint) |
-| `src/agent_runtime/adapter/outbound/langgraph/` | The graph: one node per step, edges built from `TurnPolicy`, state codec, checkpointer |
+| `src/agent_runtime/adapter/outbound/langgraph/` | The graph: one node per step, edges built from `TurnPolicy`, state codec, checkpointer, and `LangGraphConversationMemory` (the conversations idle since a date, and forgetting one) |
+| `src/agent_runtime/domain/conversation/transcript.py` | `Transcript` (a conversation as its account sees it: owner, title, outcome, `Exchange`s) and the rule that only its owner reads it |
+| `src/agent_runtime/application/conversation/`, `use_case/*_conversation*.py` | `TranscriptLog` (records each exchange of a turn that has an owner), `OpenConversation`, `ListConversations`, `GetConversation`, `DeleteConversation` and `PurgeConversations`, behind the `TranscriptRepository` and `ConversationMemory` ports |
+| `src/agent_runtime/adapter/outbound/conversation/` | `SqlTranscriptRepository` (the `conversation` schema) and `TurnEventCodec` (the events kept with each exchange) |
+| `src/agent_runtime/adapter/inbound/conversation/` | `ConversationRetention`: runs `PurgeConversations` every hour |
+| `src/agent_runtime/application/agent/activity_tracker.py`, `adapter/inbound/telemetry/` | `ActivityTracker` (the turns running and the tasks handed to each peer), read by `GetActivity` and by `ActivityGauges`, its OpenTelemetry gauges |
 | `src/bootstrap/` | Settings, the agent definition (`configuration/agent_definition.py`, read with pycraftcore's `OmegaTreeReader`), the wiring (`di/`), the container, `create_agent_application`, which Granian calls, and `application/application_metadata.py` (name, version and authors, read from the installed package) |
 | `agents/` | One folder per agent (see [Agents](#agents)) |
-| `src/bootstrap/di/` | One wiring class per kind, each given what it needs: `ToolsDI` (MCP tools), `LlmGatewayDI` (the gateway's connection, the turn defaults and `ChatModels`), `StorageDI` (conversation checkpointer, A2A task database, each with its SQLite fallback, or a `StorageUnavailableException` that stops the boot when `STORAGE_FALLBACK` is `false`), `WorkflowDI` (steps and graph), `A2aDI` (card, request handler, task store, event stream, cleanup). `AgentDI` composes them and builds the use cases |
-| `src/bootstrap/application/fastapi/` | The API: `router/` (`/v1` routes; the A2A card route and the SDK's JSON-RPC route), `schema/` (request and response bodies, pydantic), `fastapi_api.py` (the app, built with `pycraftcore.web_fastapi`, traced with the OpenTelemetry FastAPI instrumentation) |
+| `src/bootstrap/di/` | One wiring class per kind, each given what it needs: `ToolsDI` (MCP tools and peers, with the agent's own token), `LlmGatewayDI` (the gateway's connection, the turn defaults and `ChatModels`), `StorageDI` (in PostgreSQL: the conversation checkpointer, memory and transcripts, and the A2A task database; a `StorageUnavailableException` stops the boot when it can't be reached), `WorkflowDI` (steps and graph), `A2aDI` (card, request handler, task store, event stream, cleanup). `AgentDI` composes them, builds the token verifier (`JwksTokenVerifier`) and the agent's own token provider (`ClientCredentialsTokenProvider`, both from `pycraftcore.oidc`), and builds the use cases |
+| `src/bootstrap/application/fastapi/` | The API: `router/` (the agent, conversation and activity routes under `/v1`; the A2A card route and the SDK's JSON-RPC route; `token_identity.py`, the caller's `sub` as `CurrentOwner`), `schema/` (request and response bodies, pydantic), `fastapi_api.py` (the app, built with `pycraftcore.web_fastapi`, guarded by pycraftcore's `BearerTokenMiddleware`, traced with the OpenTelemetry FastAPI instrumentation) |
+| `migrations/` | The SQL migrations, applied by `make migrate` and, in the homelab, by the chart's migrations job |
 | `config/` | YAML configuration |
 | `tests/` | Unit and scenario tests |
 
 ### A turn in the code
 
-1. `StreamAgentController` validates the body, starts `HandleMessage` in the background as a `RunningTurn` and returns the SSE response at once. When the client leaves, the web server cancels the response again and again while it closes; the controller stops the turn once and none of those cancels reach it, so the turn cleans up (its peers' tasks included). The admission slot is freed when the turn has ended, not when the response closed.
+1. `BearerTokenMiddleware` has checked the token; the route passes its `sub` on as the request's owner. `StreamAgentController` checks with `OpenConversation` that the conversation is the owner's, starts `HandleMessage` in the background as a `RunningTurn` and returns the SSE response at once. When the client leaves, the web server cancels the response again and again while it closes; the controller stops the turn once and none of those cancels reach it, so the turn cleans up (its peers' tasks included). The admission slot is freed when the turn has ended, not when the response closed.
 2. `HandleMessage` builds a `Turn` (the message, the model's budget, the user's options) and asks the `WorkflowRunner` to run it on the conversation `request_id`.
 3. `LangGraphWorkflowRunner` loads the stored `Conversation` and runs the graph. Each node decodes the state, runs its step handler and saves the state; the checkpointer keeps the conversation between messages.
 4. After each step, `TurnPolicy.next(step, turn)` picks the next one. Each node emits a `TurnEvent`, which `SsePresenter` turns into SSE frames.
@@ -407,7 +592,7 @@ MCP is reached the way the web framework is: through pycraftcore. `McpTool` and 
 
 ### The routing table
 
-`domain/workflow/turn_policy.py` is an ordered list of transitions: after a step, the first row whose condition holds wins. The table below is the full shape (every route allowed); an agent's `turns` keeps only its rows (see [Agents](#agents)), and a test checks every shape leaves no step without a way out. The LangGraph edges are generated from it, and `test_agent_graph.py` checks they match. What each route means for a user: [Logic](#logic).
+`domain/workflow/turn_policy.py` is an ordered list of transitions: after a step, the first row whose condition holds wins. The table below is the full shape (every route allowed); an agent's `turns` keeps only its rows (see [Agents](#agents)), and a test checks every shape leaves no step without a way out. The LangGraph edges are generated from it, and `test_agent_graph.py` checks they match. What each route means for a user: [How it answers](#how-it-answers).
 
 | After | Condition | Next |
 |---|---|---|
@@ -444,7 +629,7 @@ With `guardrail: true` in the agent's `agent.yml`, `TurnPolicy(screen=True)` rep
 | What the agent card says | `AgentProfile` in `domain/a2a/agent_profile.py` |
 | A LangGraph-only feature for one step (interrupt, subgraph) | Override `work` in that step's node in `adapter/outbound/langgraph/node/` |
 | A new request option | `AgentRequestSchema` (`bootstrap/application/fastapi/schema/`) → `AgentRequest` → `TurnOptions`, read in the domain |
-| A new route | A function in a router of `bootstrap/application/fastapi/router/`, listed in `fastapi_api.py`. A service it needs comes in as a provider (`Callable[[], Service]`) given by the container in `create_agent_application` |
+| A new route | A function in a router of `bootstrap/application/fastapi/router/`, listed in `fastapi_api.py`. A service it needs comes in as a provider (`Callable[[], Service]`) given by the container in `create_agent_application`. A path under `/v1` needs a token; `CurrentOwner` gives it the caller |
 | A new step | A `Step` value, a handler in `application/step/`, a node class in `langgraph/node/` listed in `NODE_TYPES`, the handler in `WorkflowDI.steps`, and its rows in `TurnPolicy` |
 | A new model role | A LangChain adapter behind the step's port, given `ChatModels` in `WorkflowDI`, that calls `for_model(turn.model)` |
 | A new source of tools | A connector in `connector/mcp.yml` (see [More MCP servers](#configure-it)); a non-MCP source is a new adapter behind the `ToolCatalog` and `ToolExecutor` ports |
@@ -463,7 +648,7 @@ make lint / make format / make typecheck
 Pre-commit hooks:
 
 ```bash
-uv run pre-commit install --hook-type pre-commit --hook-type pre-push
+make hooks        # uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
 
 ### Evaluating the agent
@@ -472,19 +657,21 @@ The evaluation lives in its own repository, [agent-evaluation](https://github.co
 
 ### Deploying
 
-`make docker_build` builds `agent:local`. The image listens on port 8000, reads its configuration from `/app/config`, and takes the [environment variables](#configure-it) above.
+`make image` (`docker build -f devops/docker/Dockerfile -t agent-runtime:local .`) builds `agent-runtime:local`. The image listens on port 8000, reads its configuration from `/app/config`, keeps the migrations in `/app/migrations`, and takes the [environment variables](#configure-it) above.
 
-On the homelab it runs as a Helm release: [`devops/helm/values.yml`](devops/helm/values.yml) is how it runs there (env variables, Secrets it reads, port, probes, volumes). homelab-infra's apps registry adds each agent's own choices: `AGENT`, its database, its Keycloak client and its key to the LLM gateway (`secrets: llm-client`).
+On the homelab it runs as a Helm release of the `app` chart: [`devops/helm/values.yml`](devops/helm/values.yml) is how it runs there (env variables, port, resources, and `migrations`, the job that runs `pycraftcore-migrate /app/migrations` before each install or upgrade). homelab-infra's apps registry adds each agent's own choices:
 
-**More than one replica.** An agent can run as several replicas behind one Service:
-
-| Needs | Why |
+| Registry key | Gives the agent |
 |---|---|
-| MongoDB and PostgreSQL reachable, `STORAGE_FALLBACK=false` (the Helm values set it) | A replica that can't reach them stops at boot instead of keeping its conversations and tasks in a file of its own |
-| Nothing else for A2A | Every replica reads and writes the same tasks: any of them answers `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask` |
-| No `hostPort` on the pod | Two replicas on one node can't both bind port 8000 on the node. `devops/helm/values.yml` declares `hostPort: 8000`: check what the chart does with it before raising `replicas` |
+| `values.env.AGENT` | Which agent it is |
+| `path`, `role` | Where the portal serves it (`APP_ROOT_PATH`) and the role its callers need (`APP_REQUIRED_ROLE`, `agent:<name>`) |
+| `database: true` | Its own PostgreSQL database and user (`DATABASE_*`, `DATABASE_URL`) |
+| `client.roles` | Its Keycloak client (`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`) with the roles it calls with: `tool:use`, `agent:<peer>` |
+| `secrets: llm-client` | Its key to the LLM gateway (`LLM_GATEWAY_API_KEY`) |
 
-A cancel that reaches another replica takes effect when the replica running the task saves its next update: at most one model call or one tool call later.
+The `app` chart sets what every app shares: the realm (`OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_TOKEN_URL`, `OIDC_AUDIENCE`) and the OTLP endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`).
+
+**More than one replica.** An agent can run as several replicas behind one Service. They share its database, so any replica continues a conversation, lists and deletes it, and answers `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask`. Each replica counts only its own turns and streams: `MAX_CONCURRENT_STREAMS`, `GET /v1/activity` and the activity gauges are per replica. A cancel that reaches another replica takes effect when the replica running the task saves its next update: at most one model call or one tool call later.
 
 #### Git flow: what each branch and tag publishes
 
@@ -541,130 +728,3 @@ It is served by [Granian](https://github.com/emmett-framework/granian), configur
 | `GRANIAN_WORKERS_MAX_RSS=1024` | Restarts a worker that grows above 1 GiB |
 
 Granian's own start and stop lines keep Granian's format; everything the worker logs uses the service's format.
-
----
-
-## Logic
-
-How the agent handles a message. Every message goes through **understand** first: what the agent understood decides the route, then what the model produces decides each next step. These are today's rules; they all live in one table, `TurnPolicy` (see [The routing table](#the-routing-table)), and this section follows it.
-
-### The big picture
-
-Every step, and every way between them:
-
-```text
-  message ──► UNDERSTAND ─┬─► CLARIFY ──────────────────────────────┐
-                          │                                         │
-                          ├─► PLAN ──► SCREEN¹ ─┬───────────────────┤
-                          │    ▲                │                   │
-                          │    │                ▼                   │
-                          └────┼─────────────► ACT ◄──► RUN TOOLS   │
-                               │               │ ▲                  │
-                               └───────────────┼─┤                  │
-                                               │ └── FEEDBACK ◄─┐   │
-                                               │                │   │
-                                               ├──► REVIEW ─────┴───┤
-                                               │                    │
-                                               └────────────────────┤
-                                                                    ▼
-                                                                 FINISH ──► SUMMARIZE ──► reply
-
-  ¹ only with guardrail: true in agent.yml; without it, PLAN goes straight on and nothing is blocked.
-```
-
-| Step | What it does |
-|---|---|
-| UNDERSTAND | Works out what the message is, from the conversation and any pending plan: a new task, a change to the plan, a "yes" or "drop plan", a question it can answer straight away, a rework of the last answer ("shorter"), or too vague to act on |
-| CLARIFY | Sends back a question |
-| PLAN | Writes the steps, each naming the one tool it runs |
-| SCREEN | Checks the plan before anything runs, and refuses it if it breaks a rule |
-| ACT | The model answers, or calls the tools of the plan's current step |
-| RUN TOOLS | Runs the tool calls and hands the results back to ACT |
-| REVIEW | The model checks the answer against the request |
-| FEEDBACK | Hands the review's critique back to ACT for another attempt |
-| FINISH | Settles the reply and its `outcome`, settles the plan (done, or paused if stopped by the step limit), and saves the exchange |
-| SUMMARIZE | Folds old messages into a summary when the history is long |
-
-### Every route
-
-Each fork is read top to bottom: the first branch that holds is taken.
-
-```text
-                         ┌─ a task, or a change to the plan ─► PLAN
-  message ──► UNDERSTAND ┼─ too vague ───────────────────────► CLARIFY ──► FINISH: a question
-                         └─ anything else ───────────────────► ACT
-                            a question, "shorter", "drop plan",
-                            "yes" or "continue" to the pending plan
-
-  PLAN ──► SCREEN¹ ─┬─ no plan could be written ──► FINISH: "I could not write a plan"
-                    ├─ the guardrail blocks it ───► FINISH: refused, the plan is dropped
-                    ├─ auto-approve, or no tools ─► ACT
-                    └─ otherwise ─────────────────► FINISH: the plan, waiting for "yes"
-
-  ACT ─┬─ needs tools, has no plan ───► PLAN
-       ├─ more work, no steps left ───► FINISH: step limit; the plan is paused
-       ├─ calls tools ────────────────► RUN TOOLS ──► ACT
-       ├─ plan step still open ───────► ACT: "now do step N"
-       ├─ plain direct answer ────────► FINISH: no check needed
-       └─ otherwise ──────────────────► REVIEW ─┬─ rejected, can retry ───► FEEDBACK ─► ACT
-                                                └─ accepted, or no retry ─► FINISH
-
-  FINISH ──► SUMMARIZE: folds old messages away when the history is long ──► reply sent
-
-  ¹ only with guardrail: true in agent.yml; without it, PLAN goes straight on and nothing is blocked.
-```
-
-"No steps left" means `max_iterations` is used up; "can retry" means rewrites (`max_reflection_retries`) and steps are both left.
-
-### Plans
-
-A plan is a list of steps, each naming the one tool it calls. The agent carries it out one step at a time:
-
-- a step is done only when its tool succeeds, so the agent cannot answer while a step is still open;
-- a reply that only describes a step sends the agent back to run it;
-- the tools it ran stay in the conversation, so later messages reuse their results instead of running them again;
-- when the step limit stops the work, the plan is paused, whether a step is still open or every step ran but the work they describe is not finished (a step like "repeat steps 1–2 until the counter reaches 30").
-
-A plan is **pending** while it waits for your "yes", or after it was paused at the step limit. Your next message decides what happens to it:
-
-| You send | The pending plan |
-|---|---|
-| "yes", "go on", "continue" | Runs, and stays pending until the run ends. A paused plan resumes where it stopped, with the tool calls it already made, so it does not redo their work |
-| A change: "only last month", "skip step 2" | Is rewritten (for a paused plan, only the steps left), then handled like any new plan |
-| Something unclear | Stays pending while the agent asks a question |
-| "Drop plan" | Is dropped |
-| Anything else | Is dropped, and the message is handled on its own |
-
-With no plan pending, "yes" or "continue" is an ordinary message. The pending plan is stored with the conversation, apart from the chat history, so summarizing the history never loses it.
-
-How the end of a run settles the plan:
-
-| The run | The plan |
-|---|---|
-| Finishes the work | Is done: nothing is pending any more |
-| Stops at the step limit | Is paused again, from where this run stopped |
-| Is interrupted: you close the page, the model server fails, the agent restarts | Stays pending as it was before this run. "continue" starts again from there, so what ran during the interrupted run may run again |
-
-A paused plan remembers its last 20 tool calls, and how many ran before them. Resuming a long loop many times therefore never fills the model's context: the agent sees where the work stands (the latest calls) and how much was done before.
-
-### Typical journeys
-
-| You send | Route | Reply |
-|---|---|---|
-| "What can you do?" | understand → act → finish | `answered`, straight away |
-| "shorter" after an answer | understand → act → review → finish | `answered`, reworked from the conversation |
-| "and the other one?" with nothing to refer to | understand → clarify → finish | `clarification`: a question back |
-| "Explain report.md" read as a plain question | understand → act → plan → … | The agent notices it needs a tool and plans after all |
-| "How many users signed up today?" | understand → plan → finish | `awaiting_approval`: the plan |
-| "only count verified users" while the plan waits | understand → plan → finish | `awaiting_approval`: the revised plan |
-| "yes" | understand → act → run tools → act → review → finish | `answered`, from the tool results |
-| "Drop plan" | understand → act → review → finish | `answered`: the plan is dropped |
-| The same task with `auto_approve: true` | understand → plan → act → run tools → act → review → finish | `answered`, in one go |
-| "yes" to a plan longer than the step limit | understand → act → run tools → act → … → finish | `budget_exhausted`, `resumable`: the plan is paused |
-| "continue" after that | understand → act → run tools → … → finish | The plan resumes where it stopped; no new plan |
-| "yes" to a loop ("increment the counter 30 times") that outlasts the step limit | understand → act → run tools → act → … → finish | `budget_exhausted`, `resumable`: every step ran, the loop is not done, the plan is paused; "continue" carries on the loop |
-| A plan the guardrail blocks | understand → plan → screen → finish | `refused`: `[SCREEN]: <reason>` |
-| A request no plan can be written for | understand → plan → finish | `best_effort`: "I could not write a plan…" |
-| An answer the review rejects | … → act → review → feedback → act → review → finish | `answered`, or `best_effort` when the rewrites run out |
-
-With `guardrail: true` (in `agent.yml`), screen comes right after plan in each of these routes.
